@@ -1,0 +1,8 @@
+/.deps/
+/target/
+*.treecache
+*.xmss
+*.json
+!/examples/m3-max.json
+__pycache__/
+.DS_Store

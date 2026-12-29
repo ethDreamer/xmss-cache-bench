@@ -1,0 +1,25 @@
+[package]
+name = "xmss-cache-bench"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "Time the first verified leanXMSS path after importing a full-range tree cache"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+# bench.py prepares the checksum-pinned upstream crate with a narrow adapter.
+eth-xmss-vrf = { path = ".deps/eth-xmss-vrf-0.4.1", version = "=0.4.1", default-features = false, features = ["std"] }
+hex = "0.4"
+rayon = "1.11"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[lints.rust]
+unsafe_code = "forbid"

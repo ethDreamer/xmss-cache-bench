@@ -1,0 +1,247 @@
+{
+  "version": "0.1.0",
+  "eth_xmss_vrf": "0.4.1",
+  "os": "macos",
+  "arch": "aarch64",
+  "label": "Apple M3 Max",
+  "threads": 16,
+  "trials_per_level": 7,
+  "results": [
+    {
+      "level": 10,
+      "layout": {
+        "leaves_rebuilt": 1024,
+        "file_bytes": 83886082,
+        "upper_bytes": 167772140,
+        "upper_plus_staged_bytes": 167813060,
+        "upper_plus_active_bytes": 167813060
+      },
+      "median_upper_ms": 53.152916000000005,
+      "median_lower_ms": 4.420833,
+      "median_total_ms": 57.514207999999996,
+      "min_total_ms": 56.067125000000004,
+      "max_total_ms": 59.997292,
+      "trials": [
+        {
+          "leaf": 19592632,
+          "upper_ms": 51.626917,
+          "lower_ms": 4.440208,
+          "total_ms": 56.067125000000004
+        },
+        {
+          "leaf": 37988299,
+          "upper_ms": 52.291290999999994,
+          "lower_ms": 4.415167,
+          "total_ms": 56.706458
+        },
+        {
+          "leaf": 56383966,
+          "upper_ms": 52.556125,
+          "lower_ms": 4.447917,
+          "total_ms": 57.004042
+        },
+        {
+          "leaf": 74779633,
+          "upper_ms": 54.985875,
+          "lower_ms": 4.420833,
+          "total_ms": 59.406708
+        },
+        {
+          "leaf": 93175300,
+          "upper_ms": 55.802833,
+          "lower_ms": 4.194459,
+          "total_ms": 59.997292
+        },
+        {
+          "leaf": 111570967,
+          "upper_ms": 53.152916000000005,
+          "lower_ms": 4.425334,
+          "total_ms": 57.57825
+        },
+        {
+          "leaf": 129966634,
+          "upper_ms": 53.170666,
+          "lower_ms": 4.343541999999999,
+          "total_ms": 57.514207999999996
+        }
+      ]
+    },
+    {
+      "level": 12,
+      "layout": {
+        "leaves_rebuilt": 4096,
+        "file_bytes": 20971522,
+        "upper_bytes": 41943020,
+        "upper_plus_staged_bytes": 41984060,
+        "upper_plus_active_bytes": 42106820
+      },
+      "median_upper_ms": 15.273874999999999,
+      "median_lower_ms": 12.392042,
+      "median_total_ms": 27.545417,
+      "min_total_ms": 27.020959,
+      "max_total_ms": 71.372834,
+      "trials": [
+        {
+          "leaf": 19592632,
+          "upper_ms": 15.273874999999999,
+          "lower_ms": 12.571334,
+          "total_ms": 27.845209
+        },
+        {
+          "leaf": 37988299,
+          "upper_ms": 14.628917,
+          "lower_ms": 12.392042,
+          "total_ms": 27.020959
+        },
+        {
+          "leaf": 56383966,
+          "upper_ms": 14.438417,
+          "lower_ms": 12.792625000000001,
+          "total_ms": 27.231042000000002
+        },
+        {
+          "leaf": 74779633,
+          "upper_ms": 16.381333,
+          "lower_ms": 12.025334,
+          "total_ms": 28.406667
+        },
+        {
+          "leaf": 93175300,
+          "upper_ms": 15.450583,
+          "lower_ms": 12.094834,
+          "total_ms": 27.545417
+        },
+        {
+          "leaf": 111570967,
+          "upper_ms": 14.866000000000001,
+          "lower_ms": 12.199290999999999,
+          "total_ms": 27.065291
+        },
+        {
+          "leaf": 129966634,
+          "upper_ms": 41.871584000000006,
+          "lower_ms": 29.50125,
+          "total_ms": 71.372834
+        }
+      ]
+    },
+    {
+      "level": 14,
+      "layout": {
+        "leaves_rebuilt": 16384,
+        "file_bytes": 5242882,
+        "upper_bytes": 10485740,
+        "upper_plus_staged_bytes": 10527260,
+        "upper_plus_active_bytes": 11141060
+      },
+      "median_upper_ms": 6.106541,
+      "median_lower_ms": 49.765417,
+      "median_total_ms": 55.853792,
+      "min_total_ms": 53.132875000000006,
+      "max_total_ms": 173.772167,
+      "trials": [
+        {
+          "leaf": 19592632,
+          "upper_ms": 76.713084,
+          "lower_ms": 97.059083,
+          "total_ms": 173.772167
+        },
+        {
+          "leaf": 37988299,
+          "upper_ms": 21.318165999999998,
+          "lower_ms": 65.44820899999999,
+          "total_ms": 86.76637500000001
+        },
+        {
+          "leaf": 56383966,
+          "upper_ms": 6.872125,
+          "lower_ms": 51.197125,
+          "total_ms": 58.069250000000004
+        },
+        {
+          "leaf": 74779633,
+          "upper_ms": 6.088375,
+          "lower_ms": 49.765417,
+          "total_ms": 55.853792
+        },
+        {
+          "leaf": 93175300,
+          "upper_ms": 5.618334,
+          "lower_ms": 47.514541,
+          "total_ms": 53.132875000000006
+        },
+        {
+          "leaf": 111570967,
+          "upper_ms": 6.106541,
+          "lower_ms": 48.110417000000005,
+          "total_ms": 54.216958000000005
+        },
+        {
+          "leaf": 129966634,
+          "upper_ms": 5.4687090000000005,
+          "lower_ms": 47.949125,
+          "total_ms": 53.417834
+        }
+      ]
+    },
+    {
+      "level": 20,
+      "layout": {
+        "leaves_rebuilt": 1048576,
+        "file_bytes": 81922,
+        "upper_bytes": 163820,
+        "upper_plus_staged_bytes": 245660,
+        "upper_plus_active_bytes": 42106820
+      },
+      "median_upper_ms": 0.606167,
+      "median_lower_ms": 3293.771917,
+      "median_total_ms": 3294.378084,
+      "min_total_ms": 2877.9498750000002,
+      "max_total_ms": 3447.967209,
+      "trials": [
+        {
+          "leaf": 19592632,
+          "upper_ms": 0.49866699999999997,
+          "lower_ms": 2877.451208,
+          "total_ms": 2877.9498750000002
+        },
+        {
+          "leaf": 37988299,
+          "upper_ms": 0.6791250000000001,
+          "lower_ms": 3040.355,
+          "total_ms": 3041.034125
+        },
+        {
+          "leaf": 56383966,
+          "upper_ms": 0.502625,
+          "lower_ms": 3447.464584,
+          "total_ms": 3447.967209
+        },
+        {
+          "leaf": 74779633,
+          "upper_ms": 0.549875,
+          "lower_ms": 2899.808375,
+          "total_ms": 2900.35825
+        },
+        {
+          "leaf": 93175300,
+          "upper_ms": 0.606167,
+          "lower_ms": 3293.771917,
+          "total_ms": 3294.378084
+        },
+        {
+          "leaf": 111570967,
+          "upper_ms": 0.7527499999999999,
+          "lower_ms": 3388.054542,
+          "total_ms": 3388.807292
+        },
+        {
+          "leaf": 129966634,
+          "upper_ms": 0.638792,
+          "lower_ms": 3303.876958,
+          "total_ms": 3304.51575
+        }
+      ]
+    }
+  ]
+}

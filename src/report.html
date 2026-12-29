@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>leanXMSS cache benchmark</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #18181b; --muted: #62666d;
+          --line: #dedfe3; --mark: #eff5ff; --accent: #2869ce; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #191919; --fg: #f4f4f4; --muted: #aaa; --line: #343434;
+            --mark: #1c2029; --accent: #6ea4ff; }
+  }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.45 system-ui, sans-serif; color: var(--fg); background: var(--bg);
+         max-width: 1080px; margin: auto; padding: clamp(14px, 3vw, 38px); }
+  h1,h2 { font-size: 1.45rem; font-weight: 600; margin: 0; }
+  h2 { margin: 1.3rem 0 .8rem; font-size: 1.25rem; }
+  p { font-size: .91rem; color: var(--muted); margin: .32rem 0 .65rem; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td,th { text-align: right; padding: .7rem .6rem; white-space: nowrap; }
+  th { font-weight: 550; }
+  th:first-child { text-align: left; position: sticky; left: 0; background: var(--bg); }
+  tr { border-bottom: 1px solid var(--line); }
+  tbody tr:last-child { border: none; }
+  tr.focus, tr.focus th { background: var(--mark); }
+  .best { text-decoration: underline solid var(--accent) 2px; text-underline-offset: 5px; }
+  .controls { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
+  input,select { display: block; font: inherit; width: 100%; border: 1px solid var(--line);
+                 color: inherit; margin-top: .35rem; background: var(--bg); border-radius: 8px;
+                 padding: .5rem .7rem; min-height: 44px; }
+  #error { color: var(--fg); }
+  @media(max-width: 660px) {
+    table { font-size: 14px; }
+    th:first-child { white-space: normal; min-width: 8rem; max-width: 11rem; }
+  }
+</style>
+<main>
+  <h1>leanXMSS · Full 2³²-leaf key</h1>
+  <p id="subtitle"></p>
+  <div class="scroll"><table id="per" aria-label="Results per key"></table></div>
+  <p>Decoded cache to first verified path · Excludes disk I/O, password derivation and signing · Separate medians for phases and total</p>
+  <h2>Fleet estimates</h2>
+  <div class="controls">
+    <label>Number of keys
+      <input id="keys" type="number" min="1" max="1000000" step="1" required>
+    </label>
+    <label>Nodes retained in RAM
+      <select id="ram">
+        <option value="upper">Upper tree only</option>
+        <option value="staged">Upper tree + level-10 staging</option>
+        <option value="active">Upper tree + full active subtree</option>
+      </select>
+    </label>
+  </div>
+  <p id="error" role="alert" hidden>Enter a whole number from 1 to 1,000,000.</p>
+  <div class="scroll" aria-live="polite"><table id="fleet" aria-label="Fleet estimates"></table></div>
+  <p id="note"></p>
+  <p>Serial key loads · Packed XMSS nodes only · Excludes VRF, process overhead and temporary buffers</p>
+  <noscript>Enable JavaScript to view this local report.</noscript>
+</main>
+<script id="data" type="application/json">__BENCH_DATA__</script>
+<script>
+  const el = id => document.getElementById(id);
+  const {subtitle, rows, keys, ram, levels} = JSON.parse(el('data').textContent);
+  const fastest = Math.min(...levels.map(l => l.ms));
+  const notes = {
+    upper: 'All nodes from the cached level to the root',
+    staged: 'Upper tree, active region through level 10, and one 1,024-leaf subtree',
+    active: 'Upper tree and all nodes below one cached node'
+  };
+  function table(id, values) {
+    const table = el(id);
+    table.replaceChildren();
+    const head = table.createTHead(), body = table.createTBody();
+    values.forEach((row, r) => {
+      const tr = (r ? body : head).insertRow();
+      const startup = row[0] === 'First path ready';
+      if (startup || row[0] === 'Startup') tr.className = 'focus';
+      row.forEach((value, i) => {
+        const cell = document.createElement(!i || !r ? 'th' : 'td');
+        if (!r) cell.scope = 'col';
+        else if (!i) cell.scope = 'row';
+        cell.textContent = value;
+        if (startup && i && levels[i-1].ms === fastest) {
+          cell.className = 'best';
+          cell.setAttribute('aria-label', value + ', fastest');
+        }
+        tr.append(cell);
+      });
+    });
+  }
+  function quantity(n, units, factors) {
+    let i = 0;
+    while (i < factors.length && n >= factors[i]) n /= factors[i++];
+    return n.toLocaleString('en-US', {maximumFractionDigits:n<10 ? 2 : n<100 ? 1 : 0}) + ' ' + units[i];
+  }
+  const bytes = n => quantity(n, ['B','KiB','MiB','GiB','TiB'], [1024,1024,1024,1024]);
+  const duration = ms => quantity(ms, ['ms','s','min','h','days'], [1000,60,60,24]);
+  function update() {
+    const n = el('keys').valueAsNumber, memory = el('ram').value;
+    const valid = Number.isInteger(n) && n > 0 && n <= 1000000;
+    el('error').hidden = valid;
+    el('fleet').hidden = el('note').hidden = !valid;
+    if (!valid) return;
+    table('fleet', [
+      [n.toLocaleString('en-US') + (n === 1 ? ' key' : ' keys'), ...rows[0].slice(1)],
+      ['Storage', ...levels.map(l => bytes(l.disk * n))],
+      ['RAM', ...levels.map(l => bytes(l[memory] * n))],
+      ['Startup', ...levels.map(l => duration(l.ms * n))]
+    ]);
+    el('note').textContent = 'RAM estimate · ' + notes[memory];
+  }
+  el('subtitle').textContent = subtitle;
+  el('keys').value = keys;
+  el('ram').value = ram;
+  table('per', rows);
+  update();
+  el('keys').addEventListener('input', update);
+  el('ram').addEventListener('change', update);
+</script>
+</html>
