@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!Cargo.toml
+!Cargo.lock
+!bench.py
+!bridge.rs
+!src/
+!src/*.rs
+!src/report.html

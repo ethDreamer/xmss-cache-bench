@@ -7,7 +7,35 @@ This CPU benchmark compares levels 10, 12, 14 and 20 using
 It uses one public test key with 2³² leaves. There is no need for a GPU,
 validator key, mnemonic or full tree generation.
 
-## Run
+## Run with Docker
+
+[ethdreamer/xmss-cache-bench](https://hub.docker.com/r/ethdreamer/xmss-cache-bench)
+includes the public fixture and release binary. Docker selects `linux/amd64`
+or `linux/arm64` automatically. Use the native platform for timing.
+
+```sh
+docker run --rm ethdreamer/xmss-cache-bench --html - > report.html
+```
+
+Both tables appear in the terminal. Open `report.html` to change the number
+of keys and RAM strategy. The `--html -` option sends HTML to stdout and
+the tables to stderr. Leave off `-t` so Docker keeps the two streams
+separate. Without `--html -`, the default report stays inside the temporary
+container and disappears on exit.
+
+```sh
+# Quick check
+docker run --rm ethdreamer/xmss-cache-bench --levels 10,12,14 --trials 1
+
+# Save raw results from a specific release
+docker run --rm ethdreamer/xmss-cache-bench:0.1.0 --label "i9-9900K" --json > i9.json
+```
+
+The container runs as a non-root user and needs no network access after
+the image is pulled. Docker Desktop CPU limits and emulation can affect
+timings, so check the architecture and worker count in the output.
+
+## Run from source
 
 Install Git, Python 3.9+ and [Rust with Cargo](https://rustup.rs/) 1.89+.
 Allow about 1 GiB of available RAM for setup and verification.
@@ -128,3 +156,13 @@ Once the inputs and Cargo dependencies are cached, you can run
 repository root. To run the compiled binary on a compatible machine, copy
 `target/release/xmss-cache-bench` and `.deps/erc8517-case2-l10.treecache`,
 preserving the fixture's relative path from the working directory.
+
+To build the Docker image for the local platform, run
+`docker build -t xmss-cache-bench .`. The multi-platform build uses the
+host Rust compiler and a cross-linker for the other architecture.
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --build-arg VCS_REF="$(git rev-parse HEAD)" \
+  --tag xmss-cache-bench:local --output type=oci,dest=target/xmss-cache-bench.tar .
+```

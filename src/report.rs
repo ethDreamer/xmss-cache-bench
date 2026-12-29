@@ -1,8 +1,7 @@
 use super::{Layout, Report, Summary};
-use anyhow::{Context, Result};
 use clap::ValueEnum;
 use serde::Serialize;
-use std::{fs, path::Path};
+use std::io::{self, Write};
 
 #[derive(Clone, Copy, ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -86,7 +85,7 @@ fn range(s: &Summary) -> String {
 
 type Table = Vec<Vec<String>>;
 
-fn print_table(table: Table) {
+fn print_table(out: &mut impl Write, table: Table) -> io::Result<()> {
     let widths: Vec<_> = (0..table[0].len())
         .map(|i| {
             table
@@ -98,17 +97,19 @@ fn print_table(table: Table) {
         .collect();
     for (i, row) in table.iter().enumerate() {
         if i == 1 {
-            println!(
+            writeln!(
+                out,
                 "{}",
                 "─".repeat(widths.iter().sum::<usize>() + 2 * (widths.len() - 1))
-            );
+            )?;
         }
-        print!("{:<width$}", row[0], width = widths[0]);
+        write!(out, "{:<width$}", row[0], width = widths[0])?;
         for (cell, width) in row.iter().zip(&widths).skip(1) {
-            print!("  {cell:>width$}");
+            write!(out, "  {cell:>width$}")?;
         }
-        println!();
+        writeln!(out)?;
     }
+    Ok(())
 }
 
 impl Report {
@@ -176,16 +177,22 @@ impl Report {
         ]
     }
 
-    pub fn print(&self, keys: u32, ram: Ram) {
-        println!("\nleanXMSS · Full 2³²-leaf key\n{}\n", self.subtitle());
-        print_table(self.per_key());
-        println!("Decoded cache to verified path · Excludes disk I/O, KDF and signing.");
-        println!("\nFleet estimates · {}\n", ram.label());
-        print_table(self.fleet(keys, ram));
-        println!("Serial loads · Packed XMSS nodes only · Excludes VRF and temporary buffers.");
+    pub fn print(&self, mut out: impl Write, keys: u32, ram: Ram) -> io::Result<()> {
+        writeln!(out, "\nleanXMSS · Full 2³²-leaf key\n{}\n", self.subtitle())?;
+        print_table(&mut out, self.per_key())?;
+        writeln!(
+            out,
+            "Decoded cache to verified path · Excludes disk I/O, KDF and signing."
+        )?;
+        writeln!(out, "\nFleet estimates · {}\n", ram.label())?;
+        print_table(&mut out, self.fleet(keys, ram))?;
+        writeln!(
+            out,
+            "Serial loads · Packed XMSS nodes only · Excludes VRF and temporary buffers."
+        )
     }
 
-    pub fn write_html(&self, path: &Path, keys: u32, ram: Ram) -> Result<()> {
+    pub fn html(&self, keys: u32, ram: Ram) -> String {
         let data = serde_json::json!({
             "subtitle": self.subtitle(), "rows": self.per_key(),
             "keys": keys, "ram": ram, "levels": self.results.iter().map(|s| {
@@ -198,11 +205,7 @@ impl Report {
         });
         // A machine label may contain HTML, including a closing script tag.
         let json = data.to_string().replace('<', "\\u003c");
-        let html = include_str!("report.html").replace("__BENCH_DATA__", &json);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, html).with_context(|| format!("writing {}", path.display()))
+        include_str!("report.html").replace("__BENCH_DATA__", &json)
     }
 }
 

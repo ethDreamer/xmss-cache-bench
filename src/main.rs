@@ -2,7 +2,7 @@ mod report;
 mod tree;
 
 use report::Ram;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -32,7 +32,7 @@ struct Args {
     /// Nodes retained in RAM for each key
     #[arg(long, value_enum, default_value = "upper")]
     ram: Ram,
-    /// Interactive report path (default: target/xmss-cache.html unless --json)
+    /// Interactive report path, or - for stdout (default: target/xmss-cache.html unless --json)
     #[arg(long)]
     html: Option<PathBuf>,
     /// Print machine-readable results including every trial to stdout
@@ -118,6 +118,11 @@ fn leaf(i: u32) -> u32 {
 
 fn main() -> Result<()> {
     let mut args = Args::parse();
+    let stream_html = args.html.as_deref() == Some(Path::new("-"));
+    ensure!(
+        !(stream_html && args.json),
+        "--html - and --json both require stdout. Specify an HTML filename or choose one output."
+    );
     args.levels.sort_unstable();
     args.levels.dedup();
     let workers = args
@@ -167,16 +172,25 @@ fn main() -> Result<()> {
         }
         report.results.push(Summary::new(level, trials));
     }
+    if stream_html {
+        report.print(std::io::stderr().lock(), args.keys, args.ram)?;
+        println!("{}", report.html(args.keys, args.ram));
+        return Ok(());
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        report.print(args.keys, args.ram);
+        report.print(std::io::stdout().lock(), args.keys, args.ram)?;
     }
     if let Some(path) = args
         .html
         .or_else(|| (!args.json).then(|| PathBuf::from("target/xmss-cache.html")))
     {
-        report.write_html(&path, args.keys, args.ram)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, report.html(args.keys, args.ram))
+            .with_context(|| format!("writing {}", path.display()))?;
         eprintln!("Interactive report: {}", path.display());
     }
     Ok(())
