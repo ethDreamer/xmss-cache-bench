@@ -40,6 +40,9 @@
   <p id="subtitle"></p>
   <div class="scroll"><table id="per" aria-label="Results per key"></table></div>
   <p>Decoded cache to first verified path · Excludes disk I/O, password derivation and signing · Separate medians for phases and total</p>
+  <h2>Steady-state authentication paths</h2>
+  <div class="scroll"><table id="sequential" aria-label="Sequential path timings"></table></div>
+  <p>The estimate divides the parallel rebuild and path check by the subtree size. Measured preparation adds one leaf and its completed parents per request on one thread. Lookup and rollover exclude path verification.</p>
   <h2>Fleet estimates</h2>
   <div class="controls">
     <label>Number of keys
@@ -50,6 +53,7 @@
         <option value="upper">Upper tree only</option>
         <option value="staged">Upper tree + level-10 staging</option>
         <option value="active">Upper tree + full active subtree</option>
+        <option value="prefetch">Upper tree + active and next subtrees</option>
       </select>
     </label>
   </div>
@@ -62,12 +66,13 @@
 <script id="data" type="application/json">__BENCH_DATA__</script>
 <script>
   const el = id => document.getElementById(id);
-  const {subtitle, rows, keys, ram, levels} = JSON.parse(el('data').textContent);
+  const {subtitle, rows, sequential, keys, ram, levels} = JSON.parse(el('data').textContent);
   const fastest = Math.min(...levels.map(l => l.ms));
   const notes = {
     upper: 'All nodes from the cached level to the root',
     staged: 'Upper tree, active region through level 10, and one 1,024-leaf subtree',
-    active: 'Upper tree and all nodes below one cached node'
+    active: 'Upper tree and all nodes below one cached node',
+    prefetch: 'Upper tree and two full subtrees for sequential access'
   };
   function table(id, values) {
     const table = el(id);
@@ -115,6 +120,7 @@
   el('keys').value = keys;
   el('ram').value = ram;
   table('per', rows);
+  table('sequential', sequential);
   update();
   el('keys').addEventListener('input', update);
   el('ram').addEventListener('change', update);

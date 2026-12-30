@@ -1,3 +1,6 @@
+mod sequential;
+pub use sequential::{Sequential, Traversal};
+
 use anyhow::{Context, Result, ensure};
 use eth_xmss_vrf::xmss::{LOG_LIFETIME as HEIGHT, PublicKey, SecretKey, bench};
 use rayon::prelude::*;
@@ -155,7 +158,14 @@ mod tests {
         let mut upper = tree.parents(11, 0, &cache);
         upper = tree.parents(12, 0, &upper);
         tree.trial(&upper, 12, u32::MAX)?;
+        let traversal = Traversal::new(&tree, 12, &upper)?;
+        let last = traversal.trial(u32::MAX)?;
+        assert_eq!(last.first_leaf, u32::MAX - 8191);
+        // Cross the midpoint, where all the upper siblings change.
+        let middle = traversal.trial((1 << 31) - 1)?;
+        assert_eq!(middle.first_leaf, (1 << 31) - 4096);
         cache[42][0] ^= 1;
+        assert!(Traversal::new(&tree, 10, &cache).is_err());
         assert!(
             tree.trial(&cache, 10, 0)
                 .unwrap_err()

@@ -6,4 +6,6 @@
 !bridge.rs
 !src/
 !src/*.rs
+!src/tree/
+!src/tree/*.rs
 !src/report.html

@@ -1,10 +1,10 @@
 [package]
 name = "xmss-cache-bench"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
-description = "Time the first verified leanXMSS path after importing a full-range tree cache"
+description = "Time leanXMSS startup and sequential authentication paths across cache levels"
 
 [dependencies]
 anyhow = "1"

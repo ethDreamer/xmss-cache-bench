@@ -2,10 +2,14 @@
 
 How long does it take to get the first verified authentication path after
 importing a full-range [ERC-8519 tree cache](https://ercs.ethereum.org/ERCS/erc-8519#tree-cache)?
-This CPU benchmark compares levels 10, 12, 14 and 20 using
+What happens when the signer reaches the next subtree?
+This CPU benchmark compares levels 10, 12, 13, 14 and 16 by default using
 [ethereum/eth-xmss-vrf v0.4.1](https://github.com/ethereum/eth-xmss-vrf/tree/v0.4.1).
 It uses one public test key with 2³² leaves. There is no need for a GPU,
 validator key, mnemonic or full tree generation.
+
+Version 0.2.0 adds sequential path and rollover timings. The original
+0.1.0 image and sample JSON cover startup only.
 
 ## Run with Docker
 
@@ -14,10 +18,10 @@ includes the public fixture and release binary. Docker selects `linux/amd64`
 or `linux/arm64` automatically. Use the native platform for timing.
 
 ```sh
-docker run --rm ethdreamer/xmss-cache-bench --html - > report.html
+docker run --rm --pull=always ethdreamer/xmss-cache-bench --html - > report.html
 ```
 
-Both tables appear in the terminal. Open `report.html` to change the number
+The tables appear in the terminal. Open `report.html` to change the number
 of keys and RAM strategy. The `--html -` option sends HTML to stdout and
 the tables to stderr. Leave off `-t` so Docker keeps the two streams
 separate. Without `--html -`, the default report stays inside the temporary
@@ -25,7 +29,7 @@ container and disappears on exit.
 
 ```sh
 # Quick check
-docker run --rm ethdreamer/xmss-cache-bench --levels 10,12,14 --trials 1
+docker run --rm ethdreamer/xmss-cache-bench --levels 10,12,13 --ram prefetch --trials 1
 
 # Save raw results from a specific release
 docker run --rm ethdreamer/xmss-cache-bench:0.1.0 --label "i9-9900K" --json > i9.json
@@ -50,7 +54,7 @@ The first run downloads a pinned Rust crate, an 80 MiB public fixture and
 the dependencies in `Cargo.lock`. It compiles in release mode and uses the
 available CPU parallelism. Results stay on your machine.
 
-The terminal shows **per-key results** and **fleet estimates**. Open
+The terminal shows **startup**, **sequential paths** and **fleet estimates**. Open
 `target/xmss-cache.html` in a browser to change the number of keys and the
 RAM strategy without running the benchmark again. The report works offline.
 The default is 100 keys with only the upper tree retained.
@@ -60,6 +64,9 @@ The default is 100 keys with only the upper tree retained.
 ```sh
 # Fast smoke test
 python3 bench.py --levels 10,12,14 --trials 1
+
+# Include the active and next subtrees in the fleet memory estimate
+python3 bench.py --ram prefetch --levels 10,12,13,16
 
 # Choose the worker count, initial fleet settings and report filename
 python3 bench.py --threads 8 --keys 500 --ram staged --html eight-workers.html
@@ -71,18 +78,22 @@ python3 bench.py --label "Intel Core i9-9900K" --html i9.html --json > i9.json
 python3 compare.py examples/m3-max.json i9.json
 ```
 
-Use `--levels` for any comma-separated subset of 10 through 20. Use
-`--ram upper`, `--ram staged` or `--ram active`. With `--json`, stdout contains
-only JSON and HTML is written only if you supply `--html`. Progress goes to
-stderr. Run `python3 bench.py --help` for the full set of options.
+Use `--levels` for any comma-separated subset of 10 through 20. Level 20 is
+opt-in because each sequential trial visits 1,048,576 paths. The `--ram`
+options are `upper`, `staged`, `active` and `prefetch`. They change only
+the fleet memory estimate. With `--json`, stdout contains
+only JSON and HTML is written only if you supply `--html`. Progress and tables go to
+stderr in JSON mode. Run `python3 bench.py --help` for the full set of options.
 
 For hardware comparisons, keep the revision, trial count and levels the same.
 Use a fixed thread count for equal parallelism or omit `--threads` to compare
 whole machines. Record the CPU model in `--label`. The included
 [M3 Max sample](examples/m3-max.json) used 16 workers and seven measured
-trials per level with the default release build.
+trials per level with the original release build.
 
 ## What the timer covers
+
+### Startup
 
 The benchmark starts with one decoded array of nodes at level `L`. Every
 level uses the same deterministic leaf indices, one discarded warm-up and
@@ -103,19 +114,49 @@ results describe CPU work for a newly imported cache. Actual validator
 startup includes other work. Subsequent jumps to unprepared subtrees may
 repeat the lower phase. Sequential access allows precomputation.
 
+### Sequential paths
+
+A separate run retains the verified upper tree and builds the active subtree
+before timing. Each trial starts at the beginning of the subtree selected by
+the startup trial and walks all 2ᴸ leaves in order. If the selected subtree is
+the last one, the walk starts one subtree earlier. The benchmark discards one
+warm-up and reports the median across trials for each metric.
+
+| Metric | What it measures |
+| --- | --- |
+| Rebuild + check path | The lower phase from the startup table, with the upper path available |
+| Amortized rebuild/path | That parallel wall time divided by 2ᴸ, assuming every path gets used |
+| Cached path lookup | Mean time to assemble 32 siblings from retained nodes, timed in batches of 64 |
+| Incremental preparation/path | Mean time on one thread to generate one leaf of the next subtree and all newly completed parents, including the final subtree root check |
+| Rollover without precomputation | Build the next subtree in parallel, check its root and look up its first path |
+| Rollover with precomputation | Swap in the completed subtree and look up the same first path |
+
+The incremental measurement runs inline. It includes neither initial buffer
+reservation nor scheduling a background worker. Parallel rebuilds use the
+configured worker pool, so the amortized estimate and the measured time on
+one thread can differ considerably. A prepared rollover measures only the
+handoff and lookup. Its single sample per trial can be close to clock resolution.
+
+Every lookup is checked against the public root outside the sequential timers.
+Both rollover paths must also match byte for byte. Skipped leaves, restarts
+and jumps to other subtrees can leave less time for preparation. The benchmark
+does not simulate a validator duty schedule.
+
 ## Reading the storage and RAM estimates
 
 The file contains a two-byte header and 2^(32−L) nodes of 20 bytes each.
-The RAM rows model three ways a signer could retain tightly packed nodes.
+The RAM rows model four ways a signer could retain tightly packed nodes.
 
 | RAM setting | Nodes retained |
 | --- | --- |
 | `upper` | All nodes from the cached level through the root |
 | `staged` | Upper tree, levels 10 through L−1 of the active subtree, and one 1,024-leaf subtree below level 10 |
 | `active` | Upper tree plus every node below one cached node |
+| `prefetch` | Upper tree plus both the active subtree and its successor |
 
-Shared nodes count once. These are calculated payload sizes. The benchmark
-itself discards intermediate layers and uses temporary buffers. Process RSS,
+Shared nodes count once. These are calculated payload sizes. Startup discards
+intermediate layers. Sequential trials retain the upper tree and up to two
+complete lower subtrees. Process RSS,
 allocator overhead, the VRF cache and signing history are excluded. Fleet
 estimates multiply the per-key sizes and median startup time by the key
 count, assuming keys are loaded serially with the selected workers.
@@ -138,7 +179,7 @@ It appends an include and a re-export for [bridge.rs](bridge.rs) to that
 private copy. The adapter calls upstream parameter derivation, batched
 WOTS leaf generation, batched parent hashing and single-node hashing.
 The benchmark supplies the traversal and Rayon scheduling for **all**
-levels, including 10. It uses batches of 64 leaves and up to 2,048 parent
+levels, including 10. Parallel builds use batches of 64 leaves and up to 2,048 parent
 nodes. The alternative levels are experimental and require this adapter.
 
 ## Development
@@ -152,7 +193,7 @@ rustfmt --edition 2024 --check bridge.rs
 ```
 
 Once the inputs and Cargo dependencies are cached, you can run
-`cargo run --release --locked --offline -- --levels 10,12,14,20` from the
+`cargo run --release --locked --offline -- --levels 10,12,13,14,16` from the
 repository root. To run the compiled binary on a compatible machine, copy
 `target/release/xmss-cache-bench` and `.deps/erc8517-case2-l10.treecache`,
 preserving the fixture's relative path from the working directory.

@@ -8,13 +8,13 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde::Serialize;
 use std::{env::consts, num::NonZeroUsize, thread};
-use tree::{Fixture, Trial};
+use tree::{Fixture, Sequential, Traversal, Trial};
 
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
     /// Comma-separated tree cache levels, 10 through 20
-    #[arg(long, value_delimiter = ',', default_value = "10,12,14,20",
+    #[arg(long, value_delimiter = ',', default_value = "10,12,13,14,16",
           value_parser = clap::value_parser!(u8).range(10..=20))]
     levels: Vec<u8>,
     /// Measured trials per level, after one discarded warm-up
@@ -59,6 +59,7 @@ struct Layout {
     upper_bytes: u64,
     upper_plus_staged_bytes: u64,
     upper_plus_active_bytes: u64,
+    upper_plus_two_subtrees_bytes: u64,
 }
 
 impl Layout {
@@ -74,6 +75,7 @@ impl Layout {
             upper_bytes,
             upper_plus_staged_bytes: upper_bytes + 20 * staged,
             upper_plus_active_bytes: upper_bytes + 20 * (2 * leaves - 2),
+            upper_plus_two_subtrees_bytes: upper_bytes + 40 * (2 * leaves - 2),
         }
     }
 }
@@ -88,6 +90,12 @@ struct Summary {
     min_total_ms: f64,
     max_total_ms: f64,
     trials: Vec<Trial>,
+    amortized_lower_ns_per_path: f64,
+    median_lookup_ns_per_path: f64,
+    median_prepare_ns_per_path: f64,
+    median_unprepared_rollover_ns: f64,
+    median_prepared_rollover_ns: f64,
+    sequential_trials: Vec<Sequential>,
 }
 
 fn median(values: impl Iterator<Item = f64>) -> f64 {
@@ -97,16 +105,32 @@ fn median(values: impl Iterator<Item = f64>) -> f64 {
 }
 
 impl Summary {
-    fn new(level: usize, trials: Vec<Trial>) -> Self {
+    fn new(level: usize, trials: Vec<Trial>, sequential_trials: Vec<Sequential>) -> Self {
+        let median_lower_ms = median(trials.iter().map(|t| t.lower_ms));
+        let layout = Layout::new(level);
         Self {
             level,
-            layout: Layout::new(level),
+            amortized_lower_ns_per_path: median_lower_ms * 1e6 / layout.leaves_rebuilt as f64,
+            layout,
             median_upper_ms: median(trials.iter().map(|t| t.upper_ms)),
-            median_lower_ms: median(trials.iter().map(|t| t.lower_ms)),
+            median_lower_ms,
             median_total_ms: median(trials.iter().map(|t| t.total_ms)),
             min_total_ms: trials.iter().map(|t| t.total_ms).reduce(f64::min).unwrap(),
             max_total_ms: trials.iter().map(|t| t.total_ms).reduce(f64::max).unwrap(),
             trials,
+            median_lookup_ns_per_path: median(
+                sequential_trials.iter().map(|t| t.lookup_ns_per_path),
+            ),
+            median_prepare_ns_per_path: median(
+                sequential_trials.iter().map(|t| t.prepare_ns_per_path),
+            ),
+            median_unprepared_rollover_ns: median(
+                sequential_trials.iter().map(|t| t.unprepared_rollover_ns),
+            ),
+            median_prepared_rollover_ns: median(
+                sequential_trials.iter().map(|t| t.prepared_rollover_ns),
+            ),
+            sequential_trials,
         }
     }
 }
@@ -170,10 +194,28 @@ fn main() -> Result<()> {
                 trials.push(trial);
             }
         }
-        report.results.push(Summary::new(level, trials));
+        let traversal = Traversal::new(&tree, level, &cache)?;
+        let mut sequential = vec![];
+        for i in 0..=args.trials {
+            if level >= 16 || args.json {
+                eprintln!(
+                    "Level {level}, sequential trial {i}/{} (0 = warm-up)",
+                    args.trials
+                );
+            }
+            let trial = traversal
+                .trial(leaf(i))
+                .with_context(|| format!("level {level}, sequential trial {i}"))?;
+            if i > 0 {
+                sequential.push(trial);
+            }
+        }
+        report.results.push(Summary::new(level, trials, sequential));
+    }
+    if stream_html || args.json {
+        report.print(std::io::stderr().lock(), args.keys, args.ram)?;
     }
     if stream_html {
-        report.print(std::io::stderr().lock(), args.keys, args.ram)?;
         println!("{}", report.html(args.keys, args.ram));
         return Ok(());
     }
@@ -205,6 +247,9 @@ mod tests {
         let ten = Layout::new(10);
         assert_eq!(ten.file_bytes, 83_886_082);
         assert_eq!(ten.upper_plus_staged_bytes, ten.upper_plus_active_bytes);
+        assert_eq!(ten.upper_plus_two_subtrees_bytes, ten.upper_bytes + 81_840);
+        let thirteen = Layout::new(13);
+        assert_eq!(thirteen.upper_plus_two_subtrees_bytes, 21_626_780);
         let twenty = Layout::new(20);
         assert_eq!(twenty.file_bytes, 81_922);
         assert_eq!(twenty.upper_plus_staged_bytes, 245_660);

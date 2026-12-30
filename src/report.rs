@@ -9,6 +9,7 @@ pub enum Ram {
     Upper,
     Staged,
     Active,
+    Prefetch,
 }
 
 impl Ram {
@@ -17,6 +18,7 @@ impl Ram {
             Self::Upper => layout.upper_bytes,
             Self::Staged => layout.upper_plus_staged_bytes,
             Self::Active => layout.upper_plus_active_bytes,
+            Self::Prefetch => layout.upper_plus_two_subtrees_bytes,
         }
     }
     fn label(self) -> &'static str {
@@ -24,6 +26,7 @@ impl Ram {
             Self::Upper => "Upper tree only",
             Self::Staged => "Upper tree + level-10 staging",
             Self::Active => "Upper tree + full active subtree",
+            Self::Prefetch => "Upper tree + active and next subtrees",
         }
     }
 }
@@ -68,6 +71,16 @@ fn duration(ms: f64) -> String {
         value /= radix;
     }
     quantity(value, "days")
+}
+
+fn nanos(ns: f64) -> String {
+    if ns < 1_000. {
+        quantity(ns, "ns")
+    } else if ns < 1_000_000. {
+        quantity(ns / 1_000., "µs")
+    } else {
+        duration(ns / 1_000_000.)
+    }
 }
 
 fn range(s: &Summary) -> String {
@@ -163,6 +176,33 @@ impl Report {
         ]
     }
 
+    fn sequential(&self) -> Table {
+        vec![
+            self.header("Sequential paths per key"),
+            self.row("RAM · Upper + active + next", |s| {
+                format!(
+                    "{:.2} MiB",
+                    s.layout.upper_plus_two_subtrees_bytes as f64 / 1048576.
+                )
+            }),
+            self.row("Paths per subtree", |s| grouped(s.layout.leaves_rebuilt)),
+            self.row("Rebuild + check path", |s| duration(s.median_lower_ms)),
+            self.row("Amortized rebuild/path (estimate)", |s| {
+                nanos(s.amortized_lower_ns_per_path)
+            }),
+            self.row("Cached path lookup", |s| nanos(s.median_lookup_ns_per_path)),
+            self.row("Incremental preparation/path", |s| {
+                nanos(s.median_prepare_ns_per_path)
+            }),
+            self.row("Rollover without precomputation", |s| {
+                nanos(s.median_unprepared_rollover_ns)
+            }),
+            self.row("Rollover with precomputation", |s| {
+                nanos(s.median_prepared_rollover_ns)
+            }),
+        ]
+    }
+
     fn fleet(&self, keys: u32, ram: Ram) -> Table {
         let n = u64::from(keys);
         vec![
@@ -184,6 +224,12 @@ impl Report {
             out,
             "Decoded cache to verified path · Excludes disk I/O, KDF and signing."
         )?;
+        writeln!(out)?;
+        print_table(&mut out, self.sequential())?;
+        writeln!(
+            out,
+            "One leaf prepared per path · Lookup and rollover exclude path verification."
+        )?;
         writeln!(out, "\nFleet estimates · {}\n", ram.label())?;
         print_table(&mut out, self.fleet(keys, ram))?;
         writeln!(
@@ -194,12 +240,12 @@ impl Report {
 
     pub fn html(&self, keys: u32, ram: Ram) -> String {
         let data = serde_json::json!({
-            "subtitle": self.subtitle(), "rows": self.per_key(),
+            "subtitle": self.subtitle(), "rows": self.per_key(), "sequential": self.sequential(),
             "keys": keys, "ram": ram, "levels": self.results.iter().map(|s| {
                 serde_json::json!({
                     "ms": s.median_total_ms, "disk": s.layout.file_bytes,
                     "upper": s.layout.upper_bytes, "staged": s.layout.upper_plus_staged_bytes,
-                    "active": s.layout.upper_plus_active_bytes,
+                    "active": s.layout.upper_plus_active_bytes, "prefetch": s.layout.upper_plus_two_subtrees_bytes,
                 })
             }).collect::<Vec<_>>(),
         });
