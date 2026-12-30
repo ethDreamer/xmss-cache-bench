@@ -40,6 +40,7 @@ WORKDIR /bench
 COPY --from=prepare /build/.deps/erc8517-case2-l10.treecache .deps/
 COPY --from=prepare /build/.deps/erc8517-case0-l13.vrfcache .deps/
 COPY --from=prepare /build/.deps/eth-xmss-vrf-0.4.1/LICENSE-* /usr/share/doc/eth-xmss-vrf/
+COPY --from=prepare /build/.deps/upstream-signer/LICENSE-* /usr/share/doc/upstream-signer/
 COPY --from=build --chown=65532:65532 /build/reports/ target/
 COPY --from=build /build/xmss-cache-bench /usr/local/bin/xmss-cache-bench
 USER 65532:65532

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare median times to the first verified XMSS path and VRF proof."""
+"""Compare median XMSS signing, authentication-path and VRF proof times."""
 import argparse
 import json
 from pathlib import Path
@@ -20,23 +20,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path, nargs="+", help="JSON files from bench.py --json")
     args = parser.parse_args()
-    xmss, vrf = [], []
+    xmss, vrf, signing, startup = [], [], [], []
     versions = set()
     for path in args.reports:
         try:
             run = json.loads(path.read_text(encoding="utf-8"))
-            versions.add((run["version"], run["eth_xmss_vrf"]))
-            for rows, results, threads in [
-                (xmss, run["results"], run["threads"]),
-                (vrf, run.get("vrf_results", []), 1),
+            versions.add((run["version"], run["eth_xmss_vrf"], run.get("xmss_signer_revision")))
+            signed = [r for r in run["results"] if "signing_trials" in r]
+            for rows, results, threads, field in [
+                (xmss, run["results"], run["threads"], "median_total_ms"),
+                (signing, signed, 1, "median_first_sign_ms"),
+                (startup, signed, 1, "median_read_load_sign_ms"),
+                (vrf, run.get("vrf_results", []), 1, "median_total_ms"),
             ]:
                 if results:
-                    times = {r["level"]: r["median_total_ms"] for r in results}
+                    times = {r["level"]: r[field] for r in results}
                     rows.append((run["label"] or path.stem, threads, run["trials_per_level"], times))
         except (OSError, ValueError, KeyError, TypeError) as exc:
             parser.error(f"{path}: invalid benchmark report ({exc})")
     if len(versions) > 1:
         print("Warning: benchmark or eth-xmss-vrf versions differ", file=sys.stderr)
+    if signing:
+        table("Median first XMSS signature on loaded key (ms)", signing)
+        table("Median XMSS cache file to first signature (ms)", startup)
     if xmss:
         table("Median time to first verified XMSS path (ms)", xmss)
     if vrf:

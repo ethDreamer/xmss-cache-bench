@@ -22,6 +22,7 @@ fn streaming_html_keeps_tables_on_stderr() {
     assert!(stderr.contains("Combined fleet estimates"));
     assert!(stderr.contains("XMSS L12") && stderr.contains("VRF L16"));
     let html = String::from_utf8(output.stdout).unwrap();
+    assert!(html.contains("Cache file to first signature"));
     assert!(html.contains("Incremental preparation/path"));
     assert!(html.contains("First verified proof ready"));
     assert!(html.contains("vrfLevels"));
@@ -70,6 +71,44 @@ fn json_reports_separate_measured_trials_and_prefetch_ram() {
     }
     let expected = summary["median_lower_ms"].as_f64().unwrap() * 1e6 / 1024.;
     assert!((summary["amortized_lower_ns_per_path"].as_f64().unwrap() - expected).abs() < 1e-6);
+}
+
+#[test]
+fn upstream_signers_verify_identical_signatures_at_adjacent_cache_levels() {
+    let output = Command::new(env!("CARGO_BIN_EXE_xmss-cache-bench"))
+        .args([
+            "--tree", "xmss", "--levels", "12,13,14", "--trials", "1", "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let levels = data["results"].as_array().unwrap();
+    assert_eq!(levels.len(), 3);
+    for summary in levels {
+        let trials = summary["signing_trials"].as_array().unwrap();
+        assert_eq!(trials.len(), 1);
+        let t = &trials[0];
+        assert_eq!(t["leaf"], summary["trials"][0]["leaf"]);
+        // The default L13 upstream build produced this verified signature.
+        assert_eq!(
+            t["signature_sha256"],
+            "dd7dcdcaf7dcff2aa4cabe2be0306cbdc00a1cacccdf95e7a73528c222de84b0"
+        );
+        let ms = |name: &str| t[name].as_f64().unwrap();
+        for phase in ["read_ms", "load_ms", "first_sign_ms"] {
+            assert!(ms(phase) > 0.);
+        }
+        assert!(
+            (ms("read_ms") + ms("load_ms") + ms("first_sign_ms") - ms("total_ms")).abs() < 1e-6
+        );
+        assert_eq!(summary["median_first_sign_ms"], t["first_sign_ms"]);
+        assert_eq!(summary["median_read_load_sign_ms"], t["total_ms"]);
+    }
 }
 
 #[test]

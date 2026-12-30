@@ -40,6 +40,9 @@
   <p id="subtitle"></p>
   <section id="xmssSection" hidden>
   <h2>leanXMSS · Full 2³²-leaf key</h2>
+  <div class="scroll"><table id="signing" aria-label="Upstream XMSS signing timings"></table></div>
+  <p>Fresh signer per trial. Cache reads use a warm filesystem cache. Each signature is verified after timing.</p>
+  <h2>Parallel authentication paths</h2>
   <div class="scroll"><table id="per" aria-label="Results per key"></table></div>
   <p>Decoded cache to first verified path · Excludes disk I/O, password derivation and signing · Separate medians for phases and total</p>
   <h2>Steady-state authentication paths</h2>
@@ -80,7 +83,7 @@
         <label>VRF cache level<select id="vrfLevel"></select></label>
       </div>
       <div class="scroll"><table id="totals" aria-label="Combined fleet estimates"></table></div>
-      <p>Serial first verified path plus first verified proof. Separate VRF boundary checks are excluded.</p>
+      <p>Serial first signature plus first verified proof. Separate VRF boundary checks are excluded.</p>
     </section>
     <div id="xmssFleet" hidden>
       <h2>leanXMSS fleet</h2>
@@ -98,7 +101,7 @@
 <script id="data" type="application/json">__BENCH_DATA__</script>
 <script>
   const el = id => document.getElementById(id);
-  const {subtitle, rows, sequential, keys, ram, levels, vrfRows, vrfLevels} = JSON.parse(el('data').textContent);
+  const {subtitle, rows, signing, sequential, keys, ram, levels, vrfRows, vrfLevels} = JSON.parse(el('data').textContent);
   const both = levels.length && vrfLevels.length;
   const notes = {
     upper: 'All nodes from the cached level to the root',
@@ -158,7 +161,7 @@
         [keyCount, ...rows[0].slice(1)],
         ['Storage', ...levels.map(l => size(l.disk))],
         ['RAM', ...levels.map(l => size(l[memory]))],
-        ['Startup', ...levels.map(l => time(l.ms))]
+        ['Cache file to first signature', ...levels.map(l => time(l.sign))]
       ]);
       el('note').textContent = 'RAM estimate · ' + notes[memory];
     }
@@ -179,7 +182,7 @@
         [count + (n === 1 ? ' validator' : ' validators'), 'XMSS L'+x.level, 'VRF L'+v.level, 'Combined'],
         pair('Storage', x.disk, v.disk, size),
         pair('RAM', x[memory], v[vrfMemory], size),
-        pair('First path/proof', x.ms, v.ms, time)
+        pair('First signature/proof', x.sign, v.ms, time)
       ]);
     }
   }
@@ -193,6 +196,7 @@
   }
   el('combined').hidden = !both;
   if (levels.length) {
+    table('signing', signing);
     table('per', rows, levels);
     table('sequential', sequential);
   }

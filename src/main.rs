@@ -34,7 +34,7 @@ struct Args {
     /// Measured trials per level, after one discarded warm-up
     #[arg(long, default_value = "7", value_parser = clap::value_parser!(u32).range(1..=1000))]
     trials: u32,
-    /// XMSS CPU workers (default: available parallelism). VRF uses one thread
+    /// Workers for parallel XMSS paths (default: available parallelism). Signing and VRF each use one thread
     #[arg(long)]
     threads: Option<NonZeroUsize>,
     /// Optional machine label to include in the report
@@ -91,6 +91,7 @@ struct Report {
     tree: Tree,
     version: &'static str,
     eth_xmss_vrf: &'static str,
+    xmss_signer_revision: &'static str,
     os: &'static str,
     arch: &'static str,
     label: String,
@@ -144,6 +145,11 @@ struct Summary {
     median_unprepared_rollover_ns: f64,
     median_prepared_rollover_ns: f64,
     sequential_trials: Vec<Sequential>,
+    median_cache_read_ms: f64,
+    median_signer_load_ms: f64,
+    median_first_sign_ms: f64,
+    median_read_load_sign_ms: f64,
+    signing_trials: Vec<tree::SigningTrial>,
 }
 
 fn median(values: impl Iterator<Item = f64>) -> f64 {
@@ -153,7 +159,12 @@ fn median(values: impl Iterator<Item = f64>) -> f64 {
 }
 
 impl Summary {
-    fn new(level: usize, trials: Vec<Trial>, sequential_trials: Vec<Sequential>) -> Self {
+    fn new(
+        level: usize,
+        trials: Vec<Trial>,
+        sequential_trials: Vec<Sequential>,
+        signing_trials: Vec<tree::SigningTrial>,
+    ) -> Self {
         let median_lower_ms = median(trials.iter().map(|t| t.lower_ms));
         let layout = Layout::new(level);
         Self {
@@ -179,6 +190,11 @@ impl Summary {
                 sequential_trials.iter().map(|t| t.prepared_rollover_ns),
             ),
             sequential_trials,
+            median_cache_read_ms: median(signing_trials.iter().map(|t| t.read_ms)),
+            median_signer_load_ms: median(signing_trials.iter().map(|t| t.load_ms)),
+            median_first_sign_ms: median(signing_trials.iter().map(|t| t.first_sign_ms)),
+            median_read_load_sign_ms: median(signing_trials.iter().map(|t| t.total_ms)),
+            signing_trials,
         }
     }
 }
@@ -199,6 +215,7 @@ fn run_xmss(args: &Args) -> Result<Vec<Summary>> {
             current += 1;
             cache = tree.parents(current, 0, &cache);
         }
+        let signing_trials = tree.signing_trials(level as u8, &cache, args.trials)?;
         let mut trials = vec![];
         for i in 0..=args.trials {
             if level >= 17 || args.json {
@@ -227,7 +244,7 @@ fn run_xmss(args: &Args) -> Result<Vec<Summary>> {
                 sequential.push(trial);
             }
         }
-        results.push(Summary::new(level, trials, sequential));
+        results.push(Summary::new(level, trials, sequential, signing_trials));
     }
     Ok(results)
 }
@@ -258,6 +275,7 @@ fn main() -> Result<()> {
         tree: args.tree,
         version: env!("CARGO_PKG_VERSION"),
         eth_xmss_vrf: "0.4.1",
+        xmss_signer_revision: tree::SIGNER_REV,
         os: consts::OS,
         arch: consts::ARCH,
         label: std::mem::take(&mut args.label),

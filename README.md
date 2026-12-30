@@ -1,14 +1,16 @@
 # leanXMSS and leanVRF cache benchmark
 
-Compare the disk space, memory and time needed to get a verified leanXMSS
-authentication path and a leanVRF proof. Both benchmarks use public test
-vectors with full 2³²-leaf trees and
+Compare the disk space, memory and time needed to load a leanXMSS key, sign
+its first message, build authentication paths and produce leanVRF proofs. All modes use public full-height test
+keys. Signing uses the CPU implementation from
+[eth-xmss-vrf #102](https://github.com/ethereum/eth-xmss-vrf/pull/102).
+The traversal and VRF benchmarks use
 [eth-xmss-vrf v0.4.1](https://github.com/ethereum/eth-xmss-vrf/tree/v0.4.1).
 No validator key, mnemonic or GPU is needed.
 
 | Mode | Default cache levels | What it measures |
 | --- | --- | --- |
-| `--tree xmss` | 10, 12, 13, 14, 16 | First path, sequential lookups, next-subtree preparation and rollover |
+| `--tree xmss` | 10, 12, 13, 14, 16 | Cache read, signer load, first signature, first path, sequential lookups, next-subtree preparation and rollover |
 | `--tree vrf` | 13, 14, 15, 16, 17, 18 | First proof, boundary checks, reuse within a subtree and a jump to a different subtree |
 | `--tree both` (default) | Both sets | All timings plus combined fleet estimates |
 
@@ -47,8 +49,8 @@ cd xmss-cache-bench
 python3 bench.py
 ```
 
-The first run downloads a pinned Rust crate and Cargo dependencies. XMSS
-downloads an 80 MiB public fixture. VRF generates a 20 MiB fixture on this
+The first run downloads the pinned Rust crate, signer source and Cargo
+dependencies. XMSS downloads an 80 MiB public fixture. VRF generates a 20 MiB fixture on this
 CPU once, which can take several minutes. The setup runs before timing and
 prints progress to stderr. Subsequent runs reuse the validated files in
 `.deps/`. Use `python3 bench.py --prepare` to do setup separately.
@@ -61,6 +63,9 @@ size is 100 validators. The report runs offline.
 ```sh
 # Fast smoke test
 python3 bench.py --levels 12,13 --vrf-levels 15,16 --trials 1
+
+# Measure the real signer at every level from 10 through 14
+python3 bench.py --tree xmss --levels 10,11,12,13,14 --trials 7 --json > signing.json
 
 # Run either benchmark independently
 python3 bench.py --tree xmss --levels 10,12,13
@@ -97,7 +102,30 @@ trials per level with the original release build.
 
 ## What the timer covers
 
-### XMSS startup
+### XMSS signing
+
+Each level from 10 through 20 has a CPU signer compiled from the same
+[upstream revision](https://github.com/ethereum/eth-xmss-vrf/tree/3019616e8632016698a33dfd8f62f0008fdd05b5).
+L13 calls the stock signer directly. The other variants change the single
+internal `CACHED_LEVEL` constant. The upstream loader checks the node count
+for that level, constructs the upper tree and checks the trusted public root.
+The upstream signing method builds its authentication path at the same level.
+
+For each level, setup writes one full-range ERC-format cache to a temporary
+file. Each trial opens it afresh, reads the bytes and adapts the header,
+calls `SecretKey::from_cache_bytes`, then times the first `SecretKey::sign`
+on that key. The total is elapsed time across all three phases. Each trial
+uses the same message and leaf as its counterpart at every other level.
+Verification against the fixture public key and hashing the signature for
+comparison happen after the timer stops. JSON includes the raw phases and
+signature SHA-256 for every measured trial. One warm-up is discarded.
+
+The file is in the OS page cache. Keystore decryption, process startup,
+validator duties and durable signing-state updates are outside these timings.
+The CPU signer runs on one thread. `--threads` controls the separate parallel
+path measurements.
+
+### XMSS authentication-path startup
 
 The benchmark starts with one decoded array of nodes at level `L`. Every
 level uses the same deterministic leaf indices, one discarded warm-up and
@@ -188,26 +216,23 @@ The RAM rows model four ways a signer could retain tightly packed nodes.
 | `active` | Upper tree plus every node below one cached node |
 | `prefetch` | Upper tree plus both the active subtree and its successor |
 
-Shared nodes count once. These are calculated payload sizes. Startup discards
-intermediate layers. Sequential trials retain the upper tree and up to two
+Shared nodes count once. These are calculated payload sizes. The parallel path benchmark discards intermediate layers. Sequential trials retain the upper tree and up to two
 complete lower subtrees. Estimates exclude allocator overhead, temporary
 buffers, process overhead and signing history. Fleet estimates multiply
 per-key node sizes and medians by the key count, assuming serial key loads.
-Combined estimates add the selected XMSS and VRF costs. They model two
-independent components using separate test keys.
+Combined estimates add the selected XMSS and VRF costs. The combined time adds the XMSS file-to-first-signature median and the first verified VRF proof median. The two components use separate test keys.
 
 ## Implementation and fixtures
 
-The source of the XMSS fixture is the builder seed in
-[ERC-8517 test case 2](https://ercs.ethereum.org/ERCS/erc-8517#test-case-2),
+The XMSS fixture uses the historical ERC-8517 test case 2 builder seed,
 path `m/5326/3600/1/1/0`. The [release asset](https://github.com/ethDreamer/xmss-cache-bench/releases/tag/fixture-v1)
 contains the ERC-8519 v1 level-10 header and 4,194,304 public nodes.
 Its SHA-256 is `ea7fa499a8e279276da148dd9486099ce2728c40b8755a2a686bfac88e0fbdea`.
 The runner checks the hash, converts the header to the native full-range
 encoding and validates the seed, parameter and root using upstream
-`SecretKey::from_cache_bytes` before timing. The benchmark never signs.
+`SecretKey::from_cache_bytes` before timing.
 
-The [upstream loader](https://github.com/ethereum/eth-xmss-vrf/blob/v0.4.1/src/xmss/keygen.rs)
+For the parallel path measurements, the [v0.4.1 loader](https://github.com/ethereum/eth-xmss-vrf/blob/v0.4.1/src/xmss/keygen.rs)
 fixes the cached level at 10. To measure the other levels, `bench.py`
 checks the published crate's SHA-256 and unpacks it under `.deps/`.
 It appends an include and a re-export for [bridge.rs](bridge.rs) to that

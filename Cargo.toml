@@ -11,6 +11,9 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 # bench.py prepares the checksum-pinned upstream crate with a narrow adapter.
 eth-xmss-vrf = { path = ".deps/eth-xmss-vrf-0.4.1", version = "=0.4.1", default-features = false, features = ["std"] }
+# Actual CPU signer at ethereum/eth-xmss-vrf#102, prepared by bench.py.
+upstream-signer = { package = "eth-xmss-vrf", path = ".deps/upstream-signer", default-features = false, features = ["std"] }
+tempfile = "3"
 hex = "0.4"
 rayon = "1.11"
 serde = { version = "1", features = ["derive"] }

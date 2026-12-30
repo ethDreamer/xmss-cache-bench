@@ -143,9 +143,12 @@ impl Report {
             format!("Median of {} measured trials", self.trials_per_level)
         };
         let parallelism = match self.tree {
-            Tree::Xmss => format!("{} {worker}", self.threads),
+            Tree::Xmss => format!("XMSS paths {} {worker} · signer 1 thread", self.threads),
             Tree::Vrf => "VRF 1 thread".to_owned(),
-            Tree::Both => format!("XMSS {} {worker} · VRF 1 thread", self.threads),
+            Tree::Both => format!(
+                "XMSS paths {} {worker} · signer and VRF 1 thread each",
+                self.threads
+            ),
         };
         format!("{machine} · {parallelism} · {sample}")
     }
@@ -158,6 +161,24 @@ impl Report {
 
     fn header(&self, title: &str) -> Vec<String> {
         self.row(title, |s| format!("Level {}", s.level))
+    }
+
+    fn signing(&self) -> Table {
+        vec![
+            self.header("Upstream XMSS signer"),
+            self.row("Read cache + adapt header", |s| {
+                duration(s.median_cache_read_ms)
+            }),
+            self.row("Load signer from bytes", |s| {
+                duration(s.median_signer_load_ms)
+            }),
+            self.row("First signature on loaded key", |s| {
+                duration(s.median_first_sign_ms)
+            }),
+            self.row("Cache file to first signature", |s| {
+                duration(s.median_read_load_sign_ms)
+            }),
+        ]
     }
 
     fn per_key(&self) -> Table {
@@ -177,7 +198,7 @@ impl Report {
                 duration(s.median_lower_ms)
             }),
             self.row("First path ready", |s| duration(s.median_total_ms)),
-            self.row("Observed startup range", range),
+            self.row("Observed first-path range", range),
         ]
     }
 
@@ -218,7 +239,9 @@ impl Report {
             )),
             self.row("Storage", |s| bytes(n * s.layout.file_bytes)),
             self.row("RAM", |s| bytes(n * ram.bytes(&s.layout))),
-            self.row("Startup", |s| duration(f64::from(keys) * s.median_total_ms)),
+            self.row("Cache file to first signature", |s| {
+                duration(f64::from(keys) * s.median_read_load_sign_ms)
+            }),
         ]
     }
 
@@ -309,10 +332,10 @@ impl Report {
             row("Storage", xmss.layout.file_bytes, vrf.file_bytes),
             row("RAM", ram.bytes(&xmss.layout), vrf.upper_bytes),
             vec![
-                "First path/proof".to_owned(),
-                ms(xmss.median_total_ms),
+                "First signature/proof".to_owned(),
+                ms(xmss.median_read_load_sign_ms),
                 ms(vrf.median_total_ms),
-                ms(xmss.median_total_ms + vrf.median_total_ms),
+                ms(xmss.median_read_load_sign_ms + vrf.median_total_ms),
             ],
         ]
     }
@@ -321,6 +344,12 @@ impl Report {
         writeln!(out, "\n{}\n", self.subtitle())?;
         if !self.results.is_empty() {
             writeln!(out, "leanXMSS · Full 2³²-leaf key\n")?;
+            print_table(&mut out, self.signing())?;
+            writeln!(
+                out,
+                "Fresh signer per trial · Warm filesystem cache · Signature verification follows timing.\n"
+            )?;
+            writeln!(out, "Parallel authentication-path benchmark\n")?;
             print_table(&mut out, self.per_key())?;
             writeln!(
                 out,
@@ -362,7 +391,7 @@ impl Report {
             print_table(&mut out, self.combined(keys, ram))?;
             writeln!(
                 out,
-                "Serial first path + first proof · Excludes separate VRF boundary checks."
+                "Serial first signature + first proof · Excludes separate VRF boundary checks."
             )?;
         }
         Ok(())
@@ -370,7 +399,7 @@ impl Report {
 
     pub fn html(&self, keys: u32, ram: Ram) -> String {
         let data = serde_json::json!({
-            "subtitle": self.subtitle(), "rows": self.per_key(), "sequential": self.sequential(),
+            "subtitle": self.subtitle(), "rows": self.per_key(), "signing": self.signing(), "sequential": self.sequential(),
             "vrfRows": self.vrf(), "vrfLevels": self.vrf_results.iter().map(|s| {
                 serde_json::json!({
                     "level": s.level, "ms": s.median_total_ms, "load": s.median_load_ms,
@@ -379,7 +408,7 @@ impl Report {
             }).collect::<Vec<_>>(),
             "keys": keys, "ram": ram, "levels": self.results.iter().map(|s| {
                 serde_json::json!({
-                    "level": s.level, "ms": s.median_total_ms, "disk": s.layout.file_bytes,
+                    "level": s.level, "ms": s.median_total_ms, "sign": s.median_read_load_sign_ms, "disk": s.layout.file_bytes,
                     "upper": s.layout.upper_bytes, "staged": s.layout.upper_plus_staged_bytes,
                     "active": s.layout.upper_plus_active_bytes, "prefetch": s.layout.upper_plus_two_subtrees_bytes,
                 })

@@ -1,3 +1,5 @@
+mod signing;
+pub use signing::{SIGNER_REV, SigningTrial};
 mod sequential;
 pub use sequential::{Sequential, Traversal};
 
