@@ -1,8 +1,8 @@
 # leanXMSS and leanVRF cache benchmark
 
 Compare the disk space, memory and time needed to load a leanXMSS key, sign
-its first message, build authentication paths and produce leanVRF proofs. All modes use public full-height test
-keys. Signing uses the CPU implementation from
+its first message, build authentication paths and produce leanVRF proofs.
+All modes use public full-height test keys. Signing uses the CPU implementation from
 [eth-xmss-vrf #102](https://github.com/ethereum/eth-xmss-vrf/pull/102).
 The traversal and VRF benchmarks use
 [eth-xmss-vrf v0.4.1](https://github.com/ethereum/eth-xmss-vrf/tree/v0.4.1).
@@ -16,12 +16,10 @@ No validator key, mnemonic or GPU is needed.
 
 ## Run with Docker
 
-Build this revision locally to get both benchmarks. The published 0.2.0
-image covers XMSS only. Use the native platform for timings.
+Use the Linux arm64 or amd64 image matching your CPU for signing timings.
 
 ```sh
-docker build -t xmss-cache-bench:local .
-docker run --rm xmss-cache-bench:local --html - > report.html
+docker run --rm ethdreamer/xmss-cache-bench:0.4.0 --levels 10,11,12,13,14 --html - > report.html
 ```
 
 The tables appear in the terminal. Open `report.html` to explore the
@@ -31,8 +29,8 @@ The `--html -` option sends HTML to stdout and tables to stderr. Leave off
 can affect timings.
 
 ```sh
-docker run --rm xmss-cache-bench:local --tree vrf --trials 1
-docker run --rm xmss-cache-bench:local --tree both --json > results.json
+docker run --rm ethdreamer/xmss-cache-bench:0.4.0 --tree vrf --trials 1
+docker run --rm ethdreamer/xmss-cache-bench:0.4.0 --tree both --json > results.json
 ```
 
 The image includes the public fixtures. The container runs as a non-root
@@ -50,8 +48,8 @@ python3 bench.py
 ```
 
 The first run downloads the pinned Rust crate, signer source and Cargo
-dependencies. XMSS downloads an 80 MiB public fixture. VRF generates a 20 MiB fixture on this
-CPU once, which can take several minutes. The setup runs before timing and
+dependencies. XMSS downloads an 80 MiB public fixture. VRF generates a 20 MiB
+fixture on this CPU once, which can take several minutes. The setup runs before timing and
 prints progress to stderr. Subsequent runs reuse the validated files in
 `.deps/`. Use `python3 bench.py --prepare` to do setup separately.
 
@@ -216,11 +214,13 @@ The RAM rows model four ways a signer could retain tightly packed nodes.
 | `active` | Upper tree plus every node below one cached node |
 | `prefetch` | Upper tree plus both the active subtree and its successor |
 
-Shared nodes count once. These are calculated payload sizes. The parallel path benchmark discards intermediate layers. Sequential trials retain the upper tree and up to two
-complete lower subtrees. Estimates exclude allocator overhead, temporary
+Shared nodes count once. These are calculated payload sizes. The parallel
+path benchmark discards intermediate layers. Sequential trials retain the
+upper tree and up to two complete lower subtrees. Estimates exclude allocator overhead, temporary
 buffers, process overhead and signing history. Fleet estimates multiply
 per-key node sizes and medians by the key count, assuming serial key loads.
-Combined estimates add the selected XMSS and VRF costs. The combined time adds the XMSS file-to-first-signature median and the first verified VRF proof median. The two components use separate test keys.
+The combined time adds the XMSS file-to-first-signature median and the first
+verified VRF proof median. The two components use separate test keys.
 
 ## Implementation and fixtures
 
