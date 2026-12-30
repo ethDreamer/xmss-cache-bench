@@ -4,6 +4,9 @@
 !Cargo.lock
 !bench.py
 !bridge.rs
+!vrf_bridge.rs
+!examples/
+!examples/vrf_fixture.rs
 !src/
 !src/*.rs
 !src/tree/

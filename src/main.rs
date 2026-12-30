@@ -1,26 +1,40 @@
 mod report;
 mod tree;
+mod vrf;
 
 use report::Ram;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use serde::Serialize;
 use std::{env::consts, num::NonZeroUsize, thread};
 use tree::{Fixture, Sequential, Traversal, Trial};
 
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Tree {
+    Both,
+    Xmss,
+    Vrf,
+}
+
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
-    /// Comma-separated tree cache levels, 10 through 20
-    #[arg(long, value_delimiter = ',', default_value = "10,12,13,14,16",
-          value_parser = clap::value_parser!(u8).range(10..=20))]
+    /// Benchmark one or both tree types
+    #[arg(long, value_enum, default_value = "both")]
+    tree: Tree,
+    /// XMSS levels 10 through 20 (default 10,12,13,14,16). With --tree vrf, alias for --vrf-levels
+    #[arg(long, value_delimiter = ',', value_parser = clap::value_parser!(u8).range(10..=20))]
     levels: Vec<u8>,
+    /// VRF levels 13 through 18 (default 13,14,15,16,17,18)
+    #[arg(long, value_delimiter = ',', value_parser = clap::value_parser!(u8).range(13..=18))]
+    vrf_levels: Vec<u8>,
     /// Measured trials per level, after one discarded warm-up
     #[arg(long, default_value = "7", value_parser = clap::value_parser!(u32).range(1..=1000))]
     trials: u32,
-    /// CPU workers (default: available parallelism)
+    /// XMSS CPU workers (default: available parallelism). VRF uses one thread
     #[arg(long)]
     threads: Option<NonZeroUsize>,
     /// Optional machine label to include in the report
@@ -29,7 +43,7 @@ struct Args {
     /// Key count for fleet estimates
     #[arg(long, default_value = "100", value_parser = clap::value_parser!(u32).range(1..=1_000_000))]
     keys: u32,
-    /// Nodes retained in RAM for each key
+    /// XMSS retention for fleet estimates. VRF uses the upper tree
     #[arg(long, value_enum, default_value = "upper")]
     ram: Ram,
     /// Interactive report path, or - for stdout (default: target/xmss-cache.html unless --json)
@@ -40,8 +54,41 @@ struct Args {
     json: bool,
 }
 
+impl Args {
+    fn select_levels(&mut self) -> Result<()> {
+        if self.tree == Tree::Vrf && !self.levels.is_empty() {
+            ensure!(
+                self.vrf_levels.is_empty(),
+                "use only one of --levels and --vrf-levels with --tree vrf"
+            );
+            ensure!(
+                self.levels.iter().all(|l| (13..=18).contains(l)),
+                "VRF levels must be 13 through 18"
+            );
+            self.vrf_levels = std::mem::take(&mut self.levels);
+        }
+        if self.tree == Tree::Xmss {
+            ensure!(
+                self.vrf_levels.is_empty(),
+                "--vrf-levels requires --tree vrf or both"
+            );
+        } else if self.vrf_levels.is_empty() {
+            self.vrf_levels = (13..=18).collect();
+        }
+        if self.tree != Tree::Vrf && self.levels.is_empty() {
+            self.levels = vec![10, 12, 13, 14, 16];
+        }
+        for levels in [&mut self.levels, &mut self.vrf_levels] {
+            levels.sort_unstable();
+            levels.dedup();
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 struct Report {
+    tree: Tree,
     version: &'static str,
     eth_xmss_vrf: &'static str,
     os: &'static str,
@@ -50,6 +97,7 @@ struct Report {
     threads: usize,
     trials_per_level: u32,
     results: Vec<Summary>,
+    vrf_results: Vec<vrf::Summary>,
 }
 
 #[derive(Debug, Serialize)]
@@ -140,43 +188,12 @@ fn leaf(i: u32) -> u32 {
     0x1243a5u32.wrapping_add(0x118b213u32.wrapping_mul(i))
 }
 
-fn main() -> Result<()> {
-    let mut args = Args::parse();
-    let stream_html = args.html.as_deref() == Some(Path::new("-"));
-    ensure!(
-        !(stream_html && args.json),
-        "--html - and --json both require stdout. Specify an HTML filename or choose one output."
-    );
-    args.levels.sort_unstable();
-    args.levels.dedup();
-    let workers = args
-        .threads
-        .unwrap_or_else(|| thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(workers.get())
-        .build_global()?;
-    let threads = rayon::current_num_threads();
-    ensure!(
-        threads == workers.get(),
-        "could only start {threads} workers"
-    );
-    let mut report = Report {
-        version: env!("CARGO_PKG_VERSION"),
-        eth_xmss_vrf: "0.4.1",
-        os: consts::OS,
-        arch: consts::ARCH,
-        label: args.label,
-        threads,
-        trials_per_level: args.trials,
-        results: vec![],
-    };
-    eprintln!(
-        "Validating ERC-8517 test case 2 with eth-xmss-vrf {} ...",
-        report.eth_xmss_vrf
-    );
+fn run_xmss(args: &Args) -> Result<Vec<Summary>> {
+    let mut results = vec![];
+    eprintln!("Validating ERC-8517 test case 2 and benchmarking leanXMSS ...");
     let (tree, mut cache) = Fixture::load()?;
     let mut current = 10;
-    for level in args.levels.into_iter().map(usize::from) {
+    for level in args.levels.iter().copied().map(usize::from) {
         // Convert once before timing. Discard earlier levels as we go.
         while current < level {
             current += 1;
@@ -210,7 +227,50 @@ fn main() -> Result<()> {
                 sequential.push(trial);
             }
         }
-        report.results.push(Summary::new(level, trials, sequential));
+        results.push(Summary::new(level, trials, sequential));
+    }
+    Ok(results)
+}
+
+fn main() -> Result<()> {
+    let mut args = Args::parse();
+    let stream_html = args.html.as_deref() == Some(Path::new("-"));
+    ensure!(
+        !(stream_html && args.json),
+        "--html - and --json both require stdout. Specify an HTML filename or choose one output."
+    );
+    args.select_levels()?;
+    let workers = if args.tree == Tree::Vrf {
+        NonZeroUsize::MIN
+    } else {
+        args.threads
+            .unwrap_or_else(|| thread::available_parallelism().unwrap_or(NonZeroUsize::MIN))
+    };
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(workers.get())
+        .build_global()?;
+    let threads = rayon::current_num_threads();
+    ensure!(
+        threads == workers.get(),
+        "could only start {threads} workers"
+    );
+    let mut report = Report {
+        tree: args.tree,
+        version: env!("CARGO_PKG_VERSION"),
+        eth_xmss_vrf: "0.4.1",
+        os: consts::OS,
+        arch: consts::ARCH,
+        label: std::mem::take(&mut args.label),
+        threads,
+        trials_per_level: args.trials,
+        results: vec![],
+        vrf_results: vec![],
+    };
+    if !args.levels.is_empty() {
+        report.results = run_xmss(&args)?;
+    }
+    if !args.vrf_levels.is_empty() {
+        report.vrf_results = vrf::run(&args.vrf_levels, args.trials, args.json)?;
     }
     if stream_html || args.json {
         report.print(std::io::stderr().lock(), args.keys, args.ram)?;

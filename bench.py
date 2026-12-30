@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Prepare the two pinned inputs, then pass the command line through to Rust."""
+"""Prepare pinned benchmark inputs, then pass the command line through to Rust."""
+import argparse
 from hashlib import sha256
 from pathlib import Path
 import shutil
@@ -17,6 +18,31 @@ CRATE_HASH = "84273657ed3450cc4fd7286b1f4e3e10e47a1948187eb15a8ce628e1a5ae40d5"
 FIXTURE_URL = ("https://github.com/ethDreamer/xmss-cache-bench/releases/download/"
                "fixture-v1/erc8517-case2-l10.treecache")
 FIXTURE_HASH = "ea7fa499a8e279276da148dd9486099ce2728c40b8755a2a686bfac88e0fbdea"
+VRF_FIXTURE = DEPS / "erc8517-case0-l13.vrfcache"
+VRF_HASH = "753280be82655a7a5bfc44e9bbd7ef94a3e69c787e1f658738d5360b3aedc88b"
+
+
+def check_hash(path, expected):
+    digest = sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != expected:
+        sys.exit(f"SHA-256 mismatch for {path.name}. Remove {path} and retry.")
+
+
+def prepare_vrf():
+    if VRF_FIXTURE.exists():
+        check_hash(VRF_FIXTURE, VRF_HASH)
+        return
+    # Generate once, outside all benchmark timers. An interrupted run must
+    # never leave a partial cache where another invocation can load it.
+    with tempfile.TemporaryDirectory(dir=DEPS) as tmp:
+        out = Path(tmp) / VRF_FIXTURE.name
+        subprocess.run(["cargo", "run", "--release", "--locked", "--example",
+                        "vrf_fixture", "--", str(out)], check=True, cwd=ROOT)
+        check_hash(out, VRF_HASH)
+        out.replace(VRF_FIXTURE)
 
 
 def checked_file(url, expected):
@@ -28,19 +54,14 @@ def checked_file(url, expected):
             src = Path(tmp) / path.name
             with urlopen(url, timeout=120) as response, src.open("wb") as out:
                 shutil.copyfileobj(response, out)
-        digest = sha256()
-        with src.open("rb") as file:
-            for chunk in iter(lambda: file.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != expected:
-            sys.exit(f"SHA-256 mismatch for {path.name}. Remove {path} and retry.")
+        check_hash(src, expected)
         if src != path:
             src.replace(path)
     return path
 
 
 def prepare_crate():
-    # Only append the adapter and re-export it. No substitution in upstream code.
+    # Add adapters inside the pinned modules without replacing any algorithms.
     additions = {
         "src/xmss/keygen.rs": b'\ninclude!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bridge.rs"));\n',
         "src/xmss/mod.rs": b"\npub use keygen::bench;\n",
@@ -54,6 +75,15 @@ def prepare_crate():
                 sys.exit("Invalid crate path")
             path = DEPS / CRATE / name
             data = archive.extractfile(entry).read() + additions.get(name.as_posix(), b"")
+            if name.as_posix() == "src/vrf/mod.rs":
+                # Unlike XMSS, the VRF prover module is inline.
+                marker = b"\nmod proving {\n"
+                if data.count(marker) != 1:
+                    raise ValueError("unexpected VRF prover layout")
+                data = data.replace(marker, marker + (
+                    b'    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vrf_bridge.rs"));\n'
+                ))
+                data += b'\n#[cfg(feature = "std")]\npub use proving::bench;\n'
             if not path.exists() or path.read_bytes() != data:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
@@ -62,9 +92,18 @@ def prepare_crate():
 def main(args):
     DEPS.mkdir(exist_ok=True)
     prepare_crate()
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--tree", default="both", choices=["xmss", "vrf", "both"])
+    parser.add_argument("--prepare", action="store_true")
+    options, remaining = parser.parse_known_args(args)
+    if options.prepare and remaining:
+        sys.exit("Use --prepare alone or with --tree xmss|vrf|both")
     if not any(a in ("-h", "--help", "-V", "--version") for a in args):
-        checked_file(FIXTURE_URL, FIXTURE_HASH)
-    if args == ["--prepare"]:
+        if options.tree != "vrf":
+            checked_file(FIXTURE_URL, FIXTURE_HASH)
+        if options.tree != "xmss":
+            prepare_vrf()
+    if options.prepare:
         return 0
     return subprocess.call(["cargo", "run", "--release", "--locked", "--", *args], cwd=ROOT)
 
@@ -72,5 +111,5 @@ def main(args):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except (OSError, tarfile.TarError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError, tarfile.TarError) as error:
         sys.exit(f"Setup failed: {error}")

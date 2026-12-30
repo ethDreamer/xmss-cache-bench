@@ -1,10 +1,10 @@
 [package]
 name = "xmss-cache-bench"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
-description = "Time leanXMSS startup and sequential authentication paths across cache levels"
+description = "Benchmark leanXMSS authentication paths and leanVRF proofs across cache levels"
 
 [dependencies]
 anyhow = "1"

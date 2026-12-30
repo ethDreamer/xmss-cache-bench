@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>leanXMSS cache benchmark</title>
+<title>Tree cache benchmark</title>
 <style>
   :root { color-scheme: light dark; --bg: #fff; --fg: #18181b; --muted: #62666d;
           --line: #dedfe3; --mark: #eff5ff; --accent: #2869ce; }
@@ -36,19 +36,27 @@
   }
 </style>
 <main>
-  <h1>leanXMSS · Full 2³²-leaf key</h1>
+  <h1>Tree cache benchmark</h1>
   <p id="subtitle"></p>
+  <section id="xmssSection" hidden>
+  <h2>leanXMSS · Full 2³²-leaf key</h2>
   <div class="scroll"><table id="per" aria-label="Results per key"></table></div>
   <p>Decoded cache to first verified path · Excludes disk I/O, password derivation and signing · Separate medians for phases and total</p>
   <h2>Steady-state authentication paths</h2>
   <div class="scroll"><table id="sequential" aria-label="Sequential path timings"></table></div>
   <p>The estimate divides the parallel rebuild and path check by the subtree size. Measured preparation adds one leaf and its completed parents per request on one thread. Lookup and rollover exclude path verification.</p>
+  </section>
+  <section id="vrfSection" hidden>
+    <h2>leanVRF · Full 2³²-slot key</h2>
+    <div class="scroll"><table id="vrf" aria-label="VRF proof timings"></table></div>
+    <p>The first proof includes cache verification, generation and verification of one proof. Cache load with boundary checks instead generates and verifies proofs at both endpoints. Next proofs exclude verification. The active subtree retains public nodes and regenerates the requested secret.</p>
+  </section>
   <h2>Fleet estimates</h2>
   <div class="controls">
     <label>Number of keys
       <input id="keys" type="number" min="1" max="1000000" step="1" required>
     </label>
-    <label>Nodes retained in RAM
+    <label id="xmssRam" hidden>XMSS nodes retained in RAM
       <select id="ram">
         <option value="upper">Upper tree only</option>
         <option value="staged">Upper tree + level-10 staging</option>
@@ -56,38 +64,63 @@
         <option value="prefetch">Upper tree + active and next subtrees</option>
       </select>
     </label>
+    <label id="vrfRam" hidden>VRF nodes retained in RAM
+      <select id="vrfMemory">
+        <option value="upper">Upper tree only</option>
+        <option value="active">Upper tree + full active subtree</option>
+      </select>
+    </label>
   </div>
   <p id="error" role="alert" hidden>Enter a whole number from 1 to 1,000,000.</p>
-  <div class="scroll" aria-live="polite"><table id="fleet" aria-label="Fleet estimates"></table></div>
-  <p id="note"></p>
-  <p>Serial key loads · Packed XMSS nodes only · Excludes VRF, process overhead and temporary buffers</p>
+  <div id="estimates" aria-live="polite">
+    <section id="combined" hidden>
+      <h2>Combined fleet estimates</h2>
+      <div class="controls">
+        <label>XMSS cache level<select id="xmssLevel"></select></label>
+        <label>VRF cache level<select id="vrfLevel"></select></label>
+      </div>
+      <div class="scroll"><table id="totals" aria-label="Combined fleet estimates"></table></div>
+      <p>Serial first verified path plus first verified proof. Separate VRF boundary checks are excluded.</p>
+    </section>
+    <div id="xmssFleet" hidden>
+      <h2>leanXMSS fleet</h2>
+      <div class="scroll"><table id="fleet" aria-label="XMSS fleet estimates"></table></div>
+      <p id="note"></p>
+    </div>
+    <div id="vrfFleet" hidden>
+      <h2>leanVRF fleet</h2>
+      <div class="scroll"><table id="proofFleet" aria-label="VRF fleet estimates"></table></div>
+    </div>
+    <p>Serial key loads · Packed nodes only · Excludes process overhead and temporary buffers</p>
+  </div>
   <noscript>Enable JavaScript to view this local report.</noscript>
 </main>
 <script id="data" type="application/json">__BENCH_DATA__</script>
 <script>
   const el = id => document.getElementById(id);
-  const {subtitle, rows, sequential, keys, ram, levels} = JSON.parse(el('data').textContent);
-  const fastest = Math.min(...levels.map(l => l.ms));
+  const {subtitle, rows, sequential, keys, ram, levels, vrfRows, vrfLevels} = JSON.parse(el('data').textContent);
+  const both = levels.length && vrfLevels.length;
   const notes = {
     upper: 'All nodes from the cached level to the root',
     staged: 'Upper tree, active region through level 10, and one 1,024-leaf subtree',
     active: 'Upper tree and all nodes below one cached node',
     prefetch: 'Upper tree and two full subtrees for sequential access'
   };
-  function table(id, values) {
+  function table(id, values, measurements = []) {
+    const fastest = Math.min(...measurements.map(l => l.ms));
     const table = el(id);
     table.replaceChildren();
     const head = table.createTHead(), body = table.createTBody();
     values.forEach((row, r) => {
       const tr = (r ? body : head).insertRow();
-      const startup = row[0] === 'First path ready';
+      const startup = row[0] === 'First path ready' || row[0] === 'First verified proof ready';
       if (startup || row[0] === 'Startup') tr.className = 'focus';
       row.forEach((value, i) => {
         const cell = document.createElement(!i || !r ? 'th' : 'td');
         if (!r) cell.scope = 'col';
         else if (!i) cell.scope = 'row';
         cell.textContent = value;
-        if (startup && i && levels[i-1].ms === fastest) {
+        if (startup && i && measurements[i-1].ms === fastest) {
           cell.className = 'best';
           cell.setAttribute('aria-label', value + ', fastest');
         }
@@ -102,27 +135,74 @@
   }
   const bytes = n => quantity(n, ['B','KiB','MiB','GiB','TiB'], [1024,1024,1024,1024]);
   const duration = ms => quantity(ms, ['ms','s','min','h','days'], [1000,60,60,24]);
+  function selectLevels(id, values, initial) {
+    for (const {level} of values) {
+      const option = document.createElement('option');
+      option.textContent = option.value = level;
+      option.selected = level === initial;
+      el(id).append(option);
+    }
+  }
   function update() {
-    const n = el('keys').valueAsNumber, memory = el('ram').value;
+    const n = el('keys').valueAsNumber;
     const valid = Number.isInteger(n) && n > 0 && n <= 1000000;
     el('error').hidden = valid;
-    el('fleet').hidden = el('note').hidden = !valid;
+    el('estimates').hidden = !valid;
     if (!valid) return;
-    table('fleet', [
-      [n.toLocaleString('en-US') + (n === 1 ? ' key' : ' keys'), ...rows[0].slice(1)],
-      ['Storage', ...levels.map(l => bytes(l.disk * n))],
-      ['RAM', ...levels.map(l => bytes(l[memory] * n))],
-      ['Startup', ...levels.map(l => duration(l.ms * n))]
-    ]);
-    el('note').textContent = 'RAM estimate · ' + notes[memory];
+    const memory = el('ram').value, vrfMemory = el('vrfMemory').value;
+    const count = n.toLocaleString('en-US');
+    const keyCount = count + (n === 1 ? ' key' : ' keys');
+    const size = b => bytes(n * b), time = ms => duration(n * ms);
+    if (levels.length) {
+      table('fleet', [
+        [keyCount, ...rows[0].slice(1)],
+        ['Storage', ...levels.map(l => size(l.disk))],
+        ['RAM', ...levels.map(l => size(l[memory]))],
+        ['Startup', ...levels.map(l => time(l.ms))]
+      ]);
+      el('note').textContent = 'RAM estimate · ' + notes[memory];
+    }
+    if (vrfLevels.length) {
+      table('proofFleet', [
+        [keyCount, ...vrfRows[0].slice(1)],
+        ['Storage', ...vrfLevels.map(l => size(l.disk))],
+        ['RAM', ...vrfLevels.map(l => size(l[vrfMemory]))],
+        ['First proof', ...vrfLevels.map(l => time(l.ms))],
+        ['Load with checks', ...vrfLevels.map(l => time(l.load))]
+      ]);
+    }
+    if (both) {
+      const x = levels.find(l => l.level === Number(el('xmssLevel').value));
+      const v = vrfLevels.find(l => l.level === Number(el('vrfLevel').value));
+      const pair = (label, a, b, format) => [label, format(a), format(b), format(a+b)];
+      table('totals', [
+        [count + (n === 1 ? ' validator' : ' validators'), 'XMSS L'+x.level, 'VRF L'+v.level, 'Combined'],
+        pair('Storage', x.disk, v.disk, size),
+        pair('RAM', x[memory], v[vrfMemory], size),
+        pair('First path/proof', x.ms, v.ms, time)
+      ]);
+    }
   }
   el('subtitle').textContent = subtitle;
   el('keys').value = keys;
   el('ram').value = ram;
-  table('per', rows);
-  table('sequential', sequential);
+  for (const prefix of ['xmss','vrf']) {
+    for (const suffix of ['Section','Ram','Fleet']) {
+      el(prefix+suffix).hidden = !(prefix === 'xmss' ? levels.length : vrfLevels.length);
+    }
+  }
+  el('combined').hidden = !both;
+  if (levels.length) {
+    table('per', rows, levels);
+    table('sequential', sequential);
+  }
+  if (vrfLevels.length) table('vrf', vrfRows, vrfLevels);
+  if (both) {
+    selectLevels('xmssLevel', levels, 13);
+    selectLevels('vrfLevel', vrfLevels, 16);
+  }
   update();
   el('keys').addEventListener('input', update);
-  el('ram').addEventListener('change', update);
+  for (const id of ['ram','vrfMemory','xmssLevel','vrfLevel']) el(id).addEventListener('change', update);
 </script>
 </html>

@@ -1,4 +1,4 @@
-use super::{Layout, Report, Summary};
+use super::{Layout, Report, Summary, Tree, vrf};
 use clap::ValueEnum;
 use serde::Serialize;
 use std::io::{self, Write};
@@ -142,7 +142,12 @@ impl Report {
         } else {
             format!("Median of {} measured trials", self.trials_per_level)
         };
-        format!("{machine} · {} {worker} · {sample}", self.threads)
+        let parallelism = match self.tree {
+            Tree::Xmss => format!("{} {worker}", self.threads),
+            Tree::Vrf => "VRF 1 thread".to_owned(),
+            Tree::Both => format!("XMSS {} {worker} · VRF 1 thread", self.threads),
+        };
+        format!("{machine} · {parallelism} · {sample}")
     }
 
     fn row(&self, title: &str, value: impl Fn(&Summary) -> String) -> Vec<String> {
@@ -217,33 +222,164 @@ impl Report {
         ]
     }
 
+    fn vrf_row(&self, title: &str, value: impl Fn(&vrf::Summary) -> String) -> Vec<String> {
+        std::iter::once(title.to_owned())
+            .chain(self.vrf_results.iter().map(value))
+            .collect()
+    }
+
+    fn vrf(&self) -> Table {
+        vec![
+            self.vrf_row("Per key", |s| format!("Level {}", s.level)),
+            self.vrf_row("Cache on disk", |s| bytes(s.file_bytes)),
+            self.vrf_row("RAM · Upper tree only", |s| bytes(s.upper_bytes)),
+            self.vrf_row("RAM · With full active subtree", |s| {
+                bytes(s.upper_plus_active_bytes)
+            }),
+            self.vrf_row("Leaves rebuilt", |s| grouped(s.leaves_rebuilt)),
+            self.vrf_row("Verify cache", |s| nanos(s.median_upper_ms * 1e6)),
+            self.vrf_row("Generate proof", |s| nanos(s.median_generation_ms * 1e6)),
+            self.vrf_row("Verify proof", |s| nanos(s.median_verification_ms * 1e6)),
+            self.vrf_row("First verified proof ready", |s| {
+                nanos(s.median_total_ms * 1e6)
+            }),
+            self.vrf_row("Check both boundary slots", |s| {
+                nanos(s.median_boundary_checks_ms * 1e6)
+            }),
+            self.vrf_row("Cache load incl. boundary checks", |s| {
+                nanos(s.median_load_ms * 1e6)
+            }),
+            self.vrf_row("Next proof · Active subtree", |s| {
+                nanos(s.median_same_subtree_ms * 1e6)
+            }),
+            self.vrf_row("Next proof · Different subtree", |s| {
+                nanos(s.median_different_subtree_ms * 1e6)
+            }),
+        ]
+    }
+
+    fn vrf_fleet(&self, keys: u32) -> Table {
+        let n = u64::from(keys);
+        let title = format!("{} {}", grouped(n), if n == 1 { "key" } else { "keys" });
+        vec![
+            self.vrf_row(&title, |s| format!("Level {}", s.level)),
+            self.vrf_row("Storage", |s| bytes(n * s.file_bytes)),
+            self.vrf_row("RAM", |s| bytes(n * s.upper_bytes)),
+            self.vrf_row("First proof", |s| {
+                duration(f64::from(keys) * s.median_total_ms)
+            }),
+            self.vrf_row("Load with checks", |s| {
+                duration(f64::from(keys) * s.median_load_ms)
+            }),
+        ]
+    }
+
+    fn combined(&self, keys: u32, ram: Ram) -> Table {
+        let xmss = self
+            .results
+            .iter()
+            .find(|s| s.level == 13)
+            .unwrap_or(&self.results[0]);
+        let vrf = self
+            .vrf_results
+            .iter()
+            .find(|s| s.level == 16)
+            .unwrap_or(&self.vrf_results[0]);
+        let n = u64::from(keys);
+        let row = |name: &str, x: u64, v: u64| {
+            vec![
+                name.to_owned(),
+                bytes(n * x),
+                bytes(n * v),
+                bytes(n * (x + v)),
+            ]
+        };
+        let ms = |t| duration(f64::from(keys) * t);
+        vec![
+            vec![
+                format!(
+                    "{} {}",
+                    grouped(n),
+                    if n == 1 { "validator" } else { "validators" }
+                ),
+                format!("XMSS L{}", xmss.level),
+                format!("VRF L{}", vrf.level),
+                "Combined".to_owned(),
+            ],
+            row("Storage", xmss.layout.file_bytes, vrf.file_bytes),
+            row("RAM", ram.bytes(&xmss.layout), vrf.upper_bytes),
+            vec![
+                "First path/proof".to_owned(),
+                ms(xmss.median_total_ms),
+                ms(vrf.median_total_ms),
+                ms(xmss.median_total_ms + vrf.median_total_ms),
+            ],
+        ]
+    }
+
     pub fn print(&self, mut out: impl Write, keys: u32, ram: Ram) -> io::Result<()> {
-        writeln!(out, "\nleanXMSS · Full 2³²-leaf key\n{}\n", self.subtitle())?;
-        print_table(&mut out, self.per_key())?;
-        writeln!(
-            out,
-            "Decoded cache to verified path · Excludes disk I/O, KDF and signing."
-        )?;
-        writeln!(out)?;
-        print_table(&mut out, self.sequential())?;
-        writeln!(
-            out,
-            "One leaf prepared per path · Lookup and rollover exclude path verification."
-        )?;
-        writeln!(out, "\nFleet estimates · {}\n", ram.label())?;
-        print_table(&mut out, self.fleet(keys, ram))?;
-        writeln!(
-            out,
-            "Serial loads · Packed XMSS nodes only · Excludes VRF and temporary buffers."
-        )
+        writeln!(out, "\n{}\n", self.subtitle())?;
+        if !self.results.is_empty() {
+            writeln!(out, "leanXMSS · Full 2³²-leaf key\n")?;
+            print_table(&mut out, self.per_key())?;
+            writeln!(
+                out,
+                "Decoded cache to verified path · Excludes disk I/O, KDF and signing."
+            )?;
+            writeln!(out)?;
+            print_table(&mut out, self.sequential())?;
+            writeln!(
+                out,
+                "One leaf prepared per path · Lookup and rollover exclude path verification."
+            )?;
+            writeln!(out, "\nFleet estimates · {}\n", ram.label())?;
+            print_table(&mut out, self.fleet(keys, ram))?;
+            writeln!(
+                out,
+                "Serial loads · Packed XMSS nodes only · Excludes VRF and temporary buffers."
+            )?;
+        }
+        if !self.vrf_results.is_empty() {
+            writeln!(out, "\nleanVRF · Full 2³²-slot key\n")?;
+            print_table(&mut out, self.vrf())?;
+            writeln!(
+                out,
+                "First proof includes cache verification. Boundary checks are separate."
+            )?;
+            writeln!(
+                out,
+                "Next proofs exclude verification. Active subtree retains public nodes only."
+            )?;
+            writeln!(out, "\nFleet estimates · VRF upper tree only\n")?;
+            print_table(&mut out, self.vrf_fleet(keys))?;
+            writeln!(
+                out,
+                "Load with checks includes cache verification and proofs at both endpoints."
+            )?;
+        }
+        if self.tree == Tree::Both {
+            writeln!(out, "\nCombined fleet estimates\n")?;
+            print_table(&mut out, self.combined(keys, ram))?;
+            writeln!(
+                out,
+                "Serial first path + first proof · Excludes separate VRF boundary checks."
+            )?;
+        }
+        Ok(())
     }
 
     pub fn html(&self, keys: u32, ram: Ram) -> String {
         let data = serde_json::json!({
             "subtitle": self.subtitle(), "rows": self.per_key(), "sequential": self.sequential(),
+            "vrfRows": self.vrf(), "vrfLevels": self.vrf_results.iter().map(|s| {
+                serde_json::json!({
+                    "level": s.level, "ms": s.median_total_ms, "load": s.median_load_ms,
+                    "disk": s.file_bytes, "upper": s.upper_bytes, "active": s.upper_plus_active_bytes,
+                })
+            }).collect::<Vec<_>>(),
             "keys": keys, "ram": ram, "levels": self.results.iter().map(|s| {
                 serde_json::json!({
-                    "ms": s.median_total_ms, "disk": s.layout.file_bytes,
+                    "level": s.level, "ms": s.median_total_ms, "disk": s.layout.file_bytes,
                     "upper": s.layout.upper_bytes, "staged": s.layout.upper_plus_staged_bytes,
                     "active": s.layout.upper_plus_active_bytes, "prefetch": s.layout.upper_plus_two_subtrees_bytes,
                 })

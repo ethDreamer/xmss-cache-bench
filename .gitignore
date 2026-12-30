@@ -1,6 +1,7 @@
 /.deps/
 /target/
 *.treecache
+*.vrfcache
 *.xmss
 *.json
 !/examples/m3-max.json

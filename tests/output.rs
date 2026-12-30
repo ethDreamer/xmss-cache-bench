@@ -3,15 +3,28 @@ use std::process::Command;
 #[test]
 fn streaming_html_keeps_tables_on_stderr() {
     let output = Command::new(env!("CARGO_BIN_EXE_xmss-cache-bench"))
-        .args(["--levels", "12", "--trials", "1", "--html", "-"])
+        .args([
+            "--levels",
+            "12",
+            "--vrf-levels",
+            "16",
+            "--trials",
+            "1",
+            "--html",
+            "-",
+        ])
         .output()
         .unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{stderr}");
     assert!(stderr.contains("First path ready") && stderr.contains("Fleet estimates"));
     assert!(stderr.contains("Rollover with precomputation"));
+    assert!(stderr.contains("Combined fleet estimates"));
+    assert!(stderr.contains("XMSS L12") && stderr.contains("VRF L16"));
     let html = String::from_utf8(output.stdout).unwrap();
     assert!(html.contains("Incremental preparation/path"));
+    assert!(html.contains("First verified proof ready"));
+    assert!(html.contains("vrfLevels"));
     assert!(html.starts_with("<!doctype html>") && html.trim_end().ends_with("</html>"));
     assert!(!html.contains("__BENCH_DATA__"));
 }
@@ -35,7 +48,7 @@ fn rejects_two_stdout_formats_before_starting_the_benchmark() {
 fn json_reports_separate_measured_trials_and_prefetch_ram() {
     let output = Command::new(env!("CARGO_BIN_EXE_xmss-cache-bench"))
         .args([
-            "--levels", "10", "--trials", "2", "--ram", "prefetch", "--json",
+            "--tree", "xmss", "--levels", "10", "--trials", "2", "--ram", "prefetch", "--json",
         ])
         .output()
         .unwrap();
@@ -57,4 +70,39 @@ fn json_reports_separate_measured_trials_and_prefetch_ram() {
     }
     let expected = summary["median_lower_ms"].as_f64().unwrap() * 1e6 / 1024.;
     assert!((summary["amortized_lower_ns_per_path"].as_f64().unwrap() - expected).abs() < 1e-6);
+}
+
+#[test]
+fn vrf_only_reports_sparse_and_cached_requests() {
+    let output = Command::new(env!("CARGO_BIN_EXE_xmss-cache-bench"))
+        .args([
+            "--tree", "vrf", "--levels", "16,13,13", "--trials", "1", "--json",
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(!stderr.contains("leanXMSS"));
+    let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(data["results"], serde_json::json!([]));
+    let results = data["vrf_results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[1]["file_bytes"], 2_621_442);
+    assert_eq!(results[1]["upper_bytes"], 5_242_840);
+    assert_eq!(results[1]["upper_plus_active_bytes"], 10_485_640);
+    for summary in results {
+        let level = summary["level"].as_u64().unwrap();
+        let trials = summary["trials"].as_array().unwrap();
+        assert_eq!(trials.len(), 1);
+        let val = |name: &str| trials[0][name].as_f64().unwrap();
+        let index = |name: &str| trials[0][name].as_u64().unwrap() >> level;
+        assert_eq!(index("slot"), index("same_subtree_slot"));
+        assert_ne!(index("slot"), index("different_subtree_slot"));
+        assert!(
+            (val("upper_ms") + val("generation_ms") + val("verification_ms") - val("total_ms"))
+                .abs()
+                < 1e-6
+        );
+        assert!((val("upper_ms") + val("boundary_checks_ms") - val("load_ms")).abs() < 1e-6);
+    }
 }

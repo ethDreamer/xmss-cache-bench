@@ -1,43 +1,40 @@
-# leanXMSS cache benchmark
+# leanXMSS and leanVRF cache benchmark
 
-How long does it take to get the first verified authentication path after
-importing a full-range [ERC-8519 tree cache](https://ercs.ethereum.org/ERCS/erc-8519#tree-cache)?
-What happens when the signer reaches the next subtree?
-This CPU benchmark compares levels 10, 12, 13, 14 and 16 by default using
-[ethereum/eth-xmss-vrf v0.4.1](https://github.com/ethereum/eth-xmss-vrf/tree/v0.4.1).
-It uses one public test key with 2³² leaves. There is no need for a GPU,
-validator key, mnemonic or full tree generation.
+Compare the disk space, memory and time needed to get a verified leanXMSS
+authentication path and a leanVRF proof. Both benchmarks use public test
+vectors with full 2³²-leaf trees and
+[eth-xmss-vrf v0.4.1](https://github.com/ethereum/eth-xmss-vrf/tree/v0.4.1).
+No validator key, mnemonic or GPU is needed.
 
-Version 0.2.0 adds sequential path and rollover timings. The original
-0.1.0 image and sample JSON cover startup only.
+| Mode | Default cache levels | What it measures |
+| --- | --- | --- |
+| `--tree xmss` | 10, 12, 13, 14, 16 | First path, sequential lookups, next-subtree preparation and rollover |
+| `--tree vrf` | 13, 14, 15, 16, 17, 18 | First proof, boundary checks, reuse within a subtree and a jump to a different subtree |
+| `--tree both` (default) | Both sets | All timings plus combined fleet estimates |
 
 ## Run with Docker
 
-[ethdreamer/xmss-cache-bench](https://hub.docker.com/r/ethdreamer/xmss-cache-bench)
-includes the public fixture and release binary. Docker selects `linux/amd64`
-or `linux/arm64` automatically. Use the native platform for timing.
+Build this revision locally to get both benchmarks. The published 0.2.0
+image covers XMSS only. Use the native platform for timings.
 
 ```sh
-docker run --rm --pull=always ethdreamer/xmss-cache-bench --html - > report.html
+docker build -t xmss-cache-bench:local .
+docker run --rm xmss-cache-bench:local --html - > report.html
 ```
 
-The tables appear in the terminal. Open `report.html` to change the number
-of keys and RAM strategy. The `--html -` option sends HTML to stdout and
-the tables to stderr. Leave off `-t` so Docker keeps the two streams
-separate. Without `--html -`, the default report stays inside the temporary
-container and disappears on exit.
+The tables appear in the terminal. Open `report.html` to explore the
+independent XMSS and VRF levels, key count and memory settings offline.
+The `--html -` option sends HTML to stdout and tables to stderr. Leave off
+`-t` to keep the streams separate. Docker Desktop CPU limits and emulation
+can affect timings.
 
 ```sh
-# Quick check
-docker run --rm ethdreamer/xmss-cache-bench --levels 10,12,13 --ram prefetch --trials 1
-
-# Save raw results from a specific release
-docker run --rm ethdreamer/xmss-cache-bench:0.1.0 --label "i9-9900K" --json > i9.json
+docker run --rm xmss-cache-bench:local --tree vrf --trials 1
+docker run --rm xmss-cache-bench:local --tree both --json > results.json
 ```
 
-The container runs as a non-root user and needs no network access after
-the image is pulled. Docker Desktop CPU limits and emulation can affect
-timings, so check the architecture and worker count in the output.
+The image includes the public fixtures. The container runs as a non-root
+user and needs no network access after the build.
 
 ## Run from source
 
@@ -50,20 +47,24 @@ cd xmss-cache-bench
 python3 bench.py
 ```
 
-The first run downloads a pinned Rust crate, an 80 MiB public fixture and
-the dependencies in `Cargo.lock`. It compiles in release mode and uses the
-available CPU parallelism. Results stay on your machine.
+The first run downloads a pinned Rust crate and Cargo dependencies. XMSS
+downloads an 80 MiB public fixture. VRF generates a 20 MiB fixture on this
+CPU once, which can take several minutes. The setup runs before timing and
+prints progress to stderr. Subsequent runs reuse the validated files in
+`.deps/`. Use `python3 bench.py --prepare` to do setup separately.
 
-The terminal shows **startup**, **sequential paths** and **fleet estimates**. Open
-`target/xmss-cache.html` in a browser to change the number of keys and the
-RAM strategy without running the benchmark again. The report works offline.
-The default is 100 keys with only the upper tree retained.
+Open `target/xmss-cache.html` to explore the results. The default fleet
+size is 100 validators. The report runs offline.
 
 ### Customize a run
 
 ```sh
 # Fast smoke test
-python3 bench.py --levels 10,12,14 --trials 1
+python3 bench.py --levels 12,13 --vrf-levels 15,16 --trials 1
+
+# Run either benchmark independently
+python3 bench.py --tree xmss --levels 10,12,13
+python3 bench.py --tree vrf --vrf-levels 14,15,16,17
 
 # Include the active and next subtrees in the fleet memory estimate
 python3 bench.py --ram prefetch --levels 10,12,13,16
@@ -74,11 +75,13 @@ python3 bench.py --threads 8 --keys 500 --ram staged --html eight-workers.html
 # Save individual trials and an interactive report from the same run
 python3 bench.py --label "Intel Core i9-9900K" --html i9.html --json > i9.json
 
-# Compare median time to the first verified path with the included reference run
+# Compare medians across machines (older reports may only have XMSS data)
 python3 compare.py examples/m3-max.json i9.json
 ```
 
-Use `--levels` for any comma-separated subset of 10 through 20. Level 20 is
+Use `--levels` for any comma-separated subset of XMSS levels 10 through 20,
+and `--vrf-levels` for VRF levels 13 through 18. In VRF-only mode,
+`--levels` aliases `--vrf-levels`. XMSS level 20 is
 opt-in because each sequential trial visits 1,048,576 paths. The `--ram`
 options are `upper`, `staged`, `active` and `prefetch`. They change only
 the fleet memory estimate. With `--json`, stdout contains
@@ -86,14 +89,15 @@ only JSON and HTML is written only if you supply `--html`. Progress and tables g
 stderr in JSON mode. Run `python3 bench.py --help` for the full set of options.
 
 For hardware comparisons, keep the revision, trial count and levels the same.
-Use a fixed thread count for equal parallelism or omit `--threads` to compare
-whole machines. Record the CPU model in `--label`. The included
+`--threads` controls parallel XMSS builds. VRF timings use the upstream
+single-threaded prover with its CPU-specific batching. Fixture generation
+uses the available CPU workers. Record the CPU model in `--label`. The included
 [M3 Max sample](examples/m3-max.json) used 16 workers and seven measured
 trials per level with the original release build.
 
 ## What the timer covers
 
-### Startup
+### XMSS startup
 
 The benchmark starts with one decoded array of nodes at level `L`. Every
 level uses the same deterministic leaf indices, one discarded warm-up and
@@ -114,7 +118,7 @@ results describe CPU work for a newly imported cache. Actual validator
 startup includes other work. Subsequent jumps to unprepared subtrees may
 repeat the lower phase. Sequential access allows precomputation.
 
-### Sequential paths
+### Sequential XMSS paths
 
 A separate run retains the verified upper tree and builds the active subtree
 before timing. Each trial starts at the beginning of the subtree selected by
@@ -142,9 +146,39 @@ Both rollover paths must also match byte for byte. Skipped leaves, restarts
 and jumps to other subtrees can leave less time for preparation. The benchmark
 does not simulate a validator duty schedule.
 
+### VRF proofs
+
+The benchmark uses the same deterministic test slots at every level. Each
+level gets one warm-up and seven measured trials by default. The cache is
+converted to the selected level outside the timer.
+
+- **Verify cache** copies the decoded nodes into the key, reconstructs all
+  higher levels and checks the resulting 40-byte root.
+- **First proof** uses the upstream prover to derive the slot secret and
+  rebuild its 2ᴸ-leaf subtree. The first verified total measures the elapsed
+  time from the start of the cache check through proof verification.
+- **Boundary checks** generate and verify proofs at slots 0 and 2³²−1. The
+  upstream loader performs both on import. The report shows their cost
+  separately so the first proof metric can be compared across strategies.
+  Each trial's load cost combines the upper-tree check with these two checks.
+- **Same subtree** measures a second proof with the active public nodes
+  retained. The new slot differs by bit 12, placing it in a different
+  1,024-slot secret batch. The signer derives its secret again. Building
+  the active cache for this comparison happens outside the timer.
+- **Different subtree** jumps to a distant deterministic slot and uses the
+  upstream prover again. Both subsequent proofs are verified outside their
+  generation timers. These two requests isolate cache hits and misses.
+  Their frequency depends on the application.
+
+The VRF cache size models a proposed two-byte version and level header plus
+40 bytes per node. The native library uses an eight-byte slot range header.
+For each tree, upper RAM includes all nodes from the cache level to the
+root. Retaining an active subtree adds all nodes below one cached node.
+Transient secrets and scratch space are excluded.
+
 ## Reading the storage and RAM estimates
 
-The file contains a two-byte header and 2^(32−L) nodes of 20 bytes each.
+The XMSS file contains a two-byte header and 2^(32−L) nodes of 20 bytes each.
 The RAM rows model four ways a signer could retain tightly packed nodes.
 
 | RAM setting | Nodes retained |
@@ -156,14 +190,15 @@ The RAM rows model four ways a signer could retain tightly packed nodes.
 
 Shared nodes count once. These are calculated payload sizes. Startup discards
 intermediate layers. Sequential trials retain the upper tree and up to two
-complete lower subtrees. Process RSS,
-allocator overhead, the VRF cache and signing history are excluded. Fleet
-estimates multiply the per-key sizes and median startup time by the key
-count, assuming keys are loaded serially with the selected workers.
+complete lower subtrees. Estimates exclude allocator overhead, temporary
+buffers, process overhead and signing history. Fleet estimates multiply
+per-key node sizes and medians by the key count, assuming serial key loads.
+Combined estimates add the selected XMSS and VRF costs. They model two
+independent components using separate test keys.
 
-## Implementation and fixture
+## Implementation and fixtures
 
-The source of the fixture is the builder seed in
+The source of the XMSS fixture is the builder seed in
 [ERC-8517 test case 2](https://ercs.ethereum.org/ERCS/erc-8517#test-case-2),
 path `m/5326/3600/1/1/0`. The [release asset](https://github.com/ethDreamer/xmss-cache-bench/releases/tag/fixture-v1)
 contains the ERC-8519 v1 level-10 header and 4,194,304 public nodes.
@@ -182,6 +217,19 @@ The benchmark supplies the traversal and Rayon scheduling for **all**
 levels, including 10. Parallel builds use batches of 64 leaves and up to 2,048 parent
 nodes. The alternative levels are experimental and require this adapter.
 
+The VRF fixture uses the validator VRF seed from
+[ERC-8517 test case 0](https://ercs.ethereum.org/ERCS/erc-8517#test-case-0).
+[The fixture generator](examples/vrf_fixture.rs) builds 524,288 level-13
+nodes with the pinned upstream subtree code. The fixture SHA-256 is
+`753280be82655a7a5bfc44e9bbd7ef94a3e69c787e1f658738d5360b3aedc88b`.
+Every tested level must reproduce the full root from
+[ERC-8519 PR #2446](https://github.com/ethereum/ERCs/pull/2446).
+
+The upstream full-range VRF loader uses level 16. [The VRF adapter](vrf_bridge.rs)
+exposes the same upper tree builder at other levels and adds a comparison
+with public subtree retention. The prover and verifier used for the first
+proof and sparse jump come directly from the pinned crate.
+
 ## Development
 
 ```sh
@@ -189,13 +237,14 @@ python3 bench.py --prepare
 cargo test --release --locked
 cargo clippy --release --locked --all-targets -- -D warnings
 cargo fmt --check
-rustfmt --edition 2024 --check bridge.rs
+rustfmt --edition 2024 --check bridge.rs vrf_bridge.rs
 ```
 
 Once the inputs and Cargo dependencies are cached, you can run
 `cargo run --release --locked --offline -- --levels 10,12,13,14,16` from the
 repository root. To run the compiled binary on a compatible machine, copy
-`target/release/xmss-cache-bench` and `.deps/erc8517-case2-l10.treecache`,
+`target/release/xmss-cache-bench`, `.deps/erc8517-case2-l10.treecache` and
+`.deps/erc8517-case0-l13.vrfcache`,
 preserving the fixture's relative path from the working directory.
 
 To build the Docker image for the local platform, run
