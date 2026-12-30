@@ -16,10 +16,11 @@ No validator key, mnemonic or GPU is needed.
 
 ## Run with Docker
 
-Use the Linux arm64 or amd64 image matching your CPU for signing timings.
+Build the 0.4.0 image from this checkout. Use the native architecture for timings.
 
 ```sh
-docker run --rm ethdreamer/xmss-cache-bench:0.4.0 --levels 10,11,12,13,14 --html - > report.html
+docker build -t xmss-cache-bench:0.4.0 .
+docker run --rm xmss-cache-bench:0.4.0 --levels 10,11,12,13,14 --html - > report.html
 ```
 
 The tables appear in the terminal. Open `report.html` to explore the
@@ -29,8 +30,8 @@ The `--html -` option sends HTML to stdout and tables to stderr. Leave off
 can affect timings.
 
 ```sh
-docker run --rm ethdreamer/xmss-cache-bench:0.4.0 --tree vrf --trials 1
-docker run --rm ethdreamer/xmss-cache-bench:0.4.0 --tree both --json > results.json
+docker run --rm xmss-cache-bench:0.4.0 --tree vrf --trials 1
+docker run --rm xmss-cache-bench:0.4.0 --tree both --json > results.json
 ```
 
 The image includes the public fixtures. The container runs as a non-root
