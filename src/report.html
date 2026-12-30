@@ -41,7 +41,7 @@
   <section id="xmssSection" hidden>
   <h2>leanXMSS · Full 2³²-leaf key</h2>
   <div class="scroll"><table id="signing" aria-label="Upstream XMSS signing timings"></table></div>
-  <p>Fresh signer per trial. Cache reads use a warm filesystem cache. Each signature is verified after timing.</p>
+  <p>First signatures use freshly loaded keys and a warm filesystem cache. Subsequent signatures use one retained key per level, immediately after signing the preceding leaf. Each signature is verified after timing.</p>
   <h2>Parallel authentication paths</h2>
   <div class="scroll"><table id="per" aria-label="Results per key"></table></div>
   <p>Decoded cache to first verified path · Excludes disk I/O, password derivation and signing · Separate medians for phases and total</p>

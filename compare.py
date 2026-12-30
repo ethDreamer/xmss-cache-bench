@@ -20,7 +20,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reports", type=Path, nargs="+", help="JSON files from bench.py --json")
     args = parser.parse_args()
-    xmss, vrf, signing, startup = [], [], [], []
+    xmss, vrf, signing, steady, startup = [], [], [], [], []
     versions = set()
     for path in args.reports:
         try:
@@ -31,6 +31,7 @@ def main():
                 (xmss, run["results"], run["threads"], "median_total_ms"),
                 (signing, signed, 1, "median_first_sign_ms"),
                 (startup, signed, 1, "median_read_load_sign_ms"),
+                (steady, [r for r in signed if "median_steady_sign_ms" in r], 1, "median_steady_sign_ms"),
                 (vrf, run.get("vrf_results", []), 1, "median_total_ms"),
             ]:
                 if results:
@@ -43,6 +44,8 @@ def main():
     if signing:
         table("Median first XMSS signature on loaded key (ms)", signing)
         table("Median XMSS cache file to first signature (ms)", startup)
+    if steady:
+        table("Median subsequent XMSS signature on loaded key (ms)", steady)
     if xmss:
         table("Median time to first verified XMSS path (ms)", xmss)
     if vrf:

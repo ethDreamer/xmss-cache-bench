@@ -1,7 +1,8 @@
 # leanXMSS and leanVRF cache benchmark
 
 Compare the disk space, memory and time needed to load a leanXMSS key, sign
-its first message, build authentication paths and produce leanVRF proofs.
+its first message, sign subsequent messages, build authentication paths and
+produce leanVRF proofs.
 All modes use public full-height test keys. Signing uses the CPU implementation from
 [eth-xmss-vrf #102](https://github.com/ethereum/eth-xmss-vrf/pull/102).
 The traversal and VRF benchmarks use
@@ -10,17 +11,17 @@ No validator key, mnemonic or GPU is needed.
 
 | Mode | Default cache levels | What it measures |
 | --- | --- | --- |
-| `--tree xmss` | 10, 12, 13, 14, 16 | Cache read, signer load, first signature, first path, sequential lookups, next-subtree preparation and rollover |
+| `--tree xmss` | 10, 12, 13, 14, 16 | Cache read, signer load, first and subsequent signatures, first path, sequential lookups, next-subtree preparation and rollover |
 | `--tree vrf` | 13, 14, 15, 16, 17, 18 | First proof, boundary checks, reuse within a subtree and a jump to a different subtree |
 | `--tree both` (default) | Both sets | All timings plus combined fleet estimates |
 
 ## Run with Docker
 
-Build the 0.4.0 image from this checkout. Use the native architecture for timings.
+Build the 0.5.0 image from this checkout. Use the native architecture for timings.
 
 ```sh
-docker build -t xmss-cache-bench:0.4.0 .
-docker run --rm xmss-cache-bench:0.4.0 --levels 10,11,12,13,14 --html - > report.html
+docker build -t xmss-cache-bench:0.5.0 .
+docker run --rm xmss-cache-bench:0.5.0 --levels 10,11,12,13,14 --html - > report.html
 ```
 
 The tables appear in the terminal. Open `report.html` to explore the
@@ -30,8 +31,8 @@ The `--html -` option sends HTML to stdout and tables to stderr. Leave off
 can affect timings.
 
 ```sh
-docker run --rm xmss-cache-bench:0.4.0 --tree vrf --trials 1
-docker run --rm xmss-cache-bench:0.4.0 --tree both --json > results.json
+docker run --rm xmss-cache-bench:0.5.0 --tree vrf --trials 1
+docker run --rm xmss-cache-bench:0.5.0 --tree both --json > results.json
 ```
 
 The image includes the public fixtures. The container runs as a non-root
@@ -118,6 +119,13 @@ uses the same message and leaf as its counterpart at every other level.
 Verification against the fixture public key and hashing the signature for
 comparison happen after the timer stops. JSON includes the raw phases and
 signature SHA-256 for every measured trial. One warm-up is discarded.
+
+For steady-state signing, the benchmark loads one key per cache level and keeps
+it across trials. It signs the preceding leaf before timing the call at the
+same target leaf and message used by the fresh-key trial. Both signatures are
+verified outside the timer. The report shows the median subsequent signature
+latency. JSON includes each target leaf, its predecessor, the signature hash
+and the elapsed time in `steady_signing_trials`.
 
 The file is in the OS page cache. Keystore decryption, process startup,
 validator duties and durable signing-state updates are outside these timings.

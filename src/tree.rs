@@ -1,5 +1,5 @@
 mod signing;
-pub use signing::{SIGNER_REV, SigningTrial};
+pub use signing::{SIGNER_REV, SigningTrial, SigningTrials, SteadySigningTrial};
 mod sequential;
 pub use sequential::{Sequential, Traversal};
 

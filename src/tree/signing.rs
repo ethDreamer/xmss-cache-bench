@@ -23,6 +23,21 @@ pub struct SigningTrial {
     pub signature_sha256: String,
 }
 
+#[derive(Serialize)]
+pub struct SteadySigningTrial {
+    pub previous_leaf: u32,
+    pub leaf: u32,
+    pub sign_ms: f64,
+    pub signature_sha256: String,
+}
+
+pub struct SigningTrials {
+    pub fresh: Vec<SigningTrial>,
+    pub steady: Vec<SteadySigningTrial>,
+}
+
+const MESSAGE: xmss::Message = [0; xmss::MESSAGE_LEN];
+
 struct Inputs<'a> {
     seed: &'a [u8; 32],
     public_key: xmss::PublicKey,
@@ -47,25 +62,29 @@ fn read_cache(path: &Path, level: u8) -> Result<Vec<u8>> {
 }
 
 impl Inputs<'_> {
+    fn verify(&self, leaf: u32, signature: &xmss::Signature) -> Result<()> {
+        ensure!(
+            signature.leaf_index() == leaf,
+            "signer returned the wrong leaf"
+        );
+        self.public_key.verify(&MESSAGE, signature)?;
+        Ok(())
+    }
+
     fn measure<K>(
         &self,
         leaf: u32,
         load: impl FnOnce(&[u8; 32], &xmss::PublicKey, &[u8]) -> Result<K, Error>,
         sign: impl FnOnce(&K, &xmss::Message, u32) -> Result<xmss::Signature, Error>,
     ) -> Result<SigningTrial> {
-        let message = [0; xmss::MESSAGE_LEN];
         let start = Instant::now();
         let bytes = read_cache(self.file, self.level)?;
         let read = Instant::now();
         let key = load(self.seed, &self.public_key, &bytes)?;
         let loaded = Instant::now();
-        let signature = sign(&key, &message, leaf)?;
+        let signature = sign(&key, &MESSAGE, leaf)?;
         let signed = Instant::now();
-        ensure!(
-            signature.leaf_index() == leaf,
-            "signer returned the wrong leaf"
-        );
-        self.public_key.verify(&message, &signature)?;
+        self.verify(leaf, &signature)?;
         Ok(SigningTrial {
             leaf,
             read_ms: (read - start).as_secs_f64() * 1000.,
@@ -76,10 +95,58 @@ impl Inputs<'_> {
         })
     }
 
-    fn trial(&self, leaf: u32) -> Result<SigningTrial> {
+    fn measure_level<K>(
+        &self,
+        trials: u32,
+        load: impl Fn(&[u8; 32], &xmss::PublicKey, &[u8]) -> Result<K, Error>,
+        sign: impl Fn(&K, &xmss::Message, u32) -> Result<xmss::Signature, Error>,
+    ) -> Result<SigningTrials> {
+        let mut fresh = Vec::with_capacity(trials as usize);
+        for i in 0..=trials {
+            let trial = self
+                .measure(crate::leaf(i), &load, &sign)
+                .with_context(|| format!("first signature, trial {i}"))?;
+            if i > 0 {
+                fresh.push(trial);
+            }
+        }
+
+        // Keep one key loaded for all pairs. Signing the predecessor makes
+        // the timed call consecutive while matching the fresh trial's leaf.
+        let bytes = read_cache(self.file, self.level)?;
+        let key = load(self.seed, &self.public_key, &bytes)?;
+        drop(bytes);
+        let mut steady = Vec::with_capacity(trials as usize);
+        for i in 0..=trials {
+            let leaf = crate::leaf(i);
+            let previous_leaf = leaf.wrapping_sub(1);
+            let previous = sign(&key, &MESSAGE, previous_leaf)?;
+            self.verify(previous_leaf, &previous)?;
+            let start = Instant::now();
+            let signature = sign(&key, &MESSAGE, leaf)?;
+            let sign_ms = start.elapsed().as_secs_f64() * 1000.;
+            self.verify(leaf, &signature)?;
+            if i > 0 {
+                let signature_sha256 = hex::encode(Sha256::digest(signature.to_bytes()));
+                ensure!(
+                    signature_sha256 == fresh[i as usize - 1].signature_sha256,
+                    "fresh and retained signer signatures differ at leaf {leaf}"
+                );
+                steady.push(SteadySigningTrial {
+                    previous_leaf,
+                    leaf,
+                    sign_ms,
+                    signature_sha256,
+                });
+            }
+        }
+        Ok(SigningTrials { fresh, steady })
+    }
+
+    fn trials(&self, count: u32) -> Result<SigningTrials> {
         macro_rules! measure {
             ($key:ty) => {
-                self.measure(leaf, <$key>::from_cache_bytes, <$key>::sign)
+                self.measure_level(count, <$key>::from_cache_bytes, <$key>::sign)
             };
         }
         match self.level {
@@ -100,12 +167,7 @@ impl Inputs<'_> {
 }
 
 impl Fixture {
-    pub fn signing_trials(
-        &self,
-        level: u8,
-        cache: &[Node],
-        trials: u32,
-    ) -> Result<Vec<SigningTrial>> {
+    pub fn signing_trials(&self, level: u8, cache: &[Node], trials: u32) -> Result<SigningTrials> {
         let mut file = NamedTempFile::new()?;
         file.write_all(&[1, level])?;
         file.write_all(cache.as_flattened())?;
@@ -116,15 +178,8 @@ impl Fixture {
             file: file.path(),
             level,
         };
-        let mut measured = Vec::with_capacity(trials as usize);
-        for i in 0..=trials {
-            let trial = inputs
-                .trial(crate::leaf(i))
-                .with_context(|| format!("level {level}, signing trial {i}"))?;
-            if i > 0 {
-                measured.push(trial);
-            }
-        }
-        Ok(measured)
+        inputs
+            .trials(trials)
+            .with_context(|| format!("level {level} signing"))
     }
 }

@@ -150,6 +150,8 @@ struct Summary {
     median_first_sign_ms: f64,
     median_read_load_sign_ms: f64,
     signing_trials: Vec<tree::SigningTrial>,
+    median_steady_sign_ms: f64,
+    steady_signing_trials: Vec<tree::SteadySigningTrial>,
 }
 
 fn median(values: impl Iterator<Item = f64>) -> f64 {
@@ -163,7 +165,7 @@ impl Summary {
         level: usize,
         trials: Vec<Trial>,
         sequential_trials: Vec<Sequential>,
-        signing_trials: Vec<tree::SigningTrial>,
+        signing: tree::SigningTrials,
     ) -> Self {
         let median_lower_ms = median(trials.iter().map(|t| t.lower_ms));
         let layout = Layout::new(level);
@@ -190,11 +192,13 @@ impl Summary {
                 sequential_trials.iter().map(|t| t.prepared_rollover_ns),
             ),
             sequential_trials,
-            median_cache_read_ms: median(signing_trials.iter().map(|t| t.read_ms)),
-            median_signer_load_ms: median(signing_trials.iter().map(|t| t.load_ms)),
-            median_first_sign_ms: median(signing_trials.iter().map(|t| t.first_sign_ms)),
-            median_read_load_sign_ms: median(signing_trials.iter().map(|t| t.total_ms)),
-            signing_trials,
+            median_cache_read_ms: median(signing.fresh.iter().map(|t| t.read_ms)),
+            median_signer_load_ms: median(signing.fresh.iter().map(|t| t.load_ms)),
+            median_first_sign_ms: median(signing.fresh.iter().map(|t| t.first_sign_ms)),
+            median_read_load_sign_ms: median(signing.fresh.iter().map(|t| t.total_ms)),
+            signing_trials: signing.fresh,
+            median_steady_sign_ms: median(signing.steady.iter().map(|t| t.sign_ms)),
+            steady_signing_trials: signing.steady,
         }
     }
 }

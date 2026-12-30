@@ -23,6 +23,7 @@ fn streaming_html_keeps_tables_on_stderr() {
     assert!(stderr.contains("XMSS L12") && stderr.contains("VRF L16"));
     let html = String::from_utf8(output.stdout).unwrap();
     assert!(html.contains("Cache file to first signature"));
+    assert!(html.contains("Subsequent signature on loaded key"));
     assert!(html.contains("Incremental preparation/path"));
     assert!(html.contains("First verified proof ready"));
     assert!(html.contains("vrfLevels"));
@@ -69,6 +70,22 @@ fn json_reports_separate_measured_trials_and_prefetch_ram() {
         );
         assert!(t["prepare_ns_per_path"].as_f64().unwrap() > 0.);
     }
+    let fresh = summary["signing_trials"].as_array().unwrap();
+    let steady = summary["steady_signing_trials"].as_array().unwrap();
+    assert_eq!(fresh.len(), 2);
+    assert_eq!(steady.len(), 2);
+    for (first, next) in fresh.iter().zip(steady) {
+        assert_eq!(first["leaf"], next["leaf"]);
+        assert_eq!(
+            next["previous_leaf"].as_u64().unwrap() + 1,
+            next["leaf"].as_u64().unwrap()
+        );
+        assert_eq!(first["signature_sha256"], next["signature_sha256"]);
+        assert!(next["sign_ms"].as_f64().unwrap() > 0.);
+    }
+    let expected_median =
+        (steady[0]["sign_ms"].as_f64().unwrap() + steady[1]["sign_ms"].as_f64().unwrap()) / 2.;
+    assert!((summary["median_steady_sign_ms"].as_f64().unwrap() - expected_median).abs() < 1e-6);
     let expected = summary["median_lower_ms"].as_f64().unwrap() * 1e6 / 1024.;
     assert!((summary["amortized_lower_ns_per_path"].as_f64().unwrap() - expected).abs() < 1e-6);
 }
@@ -106,6 +123,10 @@ fn upstream_signers_verify_identical_signatures_at_adjacent_cache_levels() {
         assert!(
             (ms("read_ms") + ms("load_ms") + ms("first_sign_ms") - ms("total_ms")).abs() < 1e-6
         );
+        let steady = summary["steady_signing_trials"].as_array().unwrap();
+        assert_eq!(steady.len(), 1);
+        assert_eq!(steady[0]["signature_sha256"], t["signature_sha256"]);
+        assert_eq!(summary["median_steady_sign_ms"], steady[0]["sign_ms"]);
         assert_eq!(summary["median_first_sign_ms"], t["first_sign_ms"]);
         assert_eq!(summary["median_read_load_sign_ms"], t["total_ms"]);
     }

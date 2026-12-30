@@ -178,6 +178,9 @@ impl Report {
             self.row("Cache file to first signature", |s| {
                 duration(s.median_read_load_sign_ms)
             }),
+            self.row("Subsequent signature on loaded key", |s| {
+                duration(s.median_steady_sign_ms)
+            }),
         ]
     }
 
@@ -347,7 +350,7 @@ impl Report {
             print_table(&mut out, self.signing())?;
             writeln!(
                 out,
-                "Fresh signer per trial · Warm filesystem cache · Signature verification follows timing.\n"
+                "Warm filesystem cache · Subsequent calls reuse one key per level · Verification follows timing.\n"
             )?;
             writeln!(out, "Parallel authentication-path benchmark\n")?;
             print_table(&mut out, self.per_key())?;
