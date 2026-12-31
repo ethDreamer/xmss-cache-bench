@@ -4,24 +4,24 @@ Compare the disk space, memory and time needed to load a leanXMSS key, sign
 its first message, sign subsequent messages, build authentication paths and
 produce leanVRF proofs.
 All modes use public full-height test keys. Signing uses the CPU implementation from
-[eth-xmss-vrf #102](https://github.com/ethereum/eth-xmss-vrf/pull/102).
+[eth-xmss-vrf 0.6.1](https://github.com/ethereum/eth-xmss-vrf/tree/3c8f5d4070933b8ed6027b715d50b6ce11b03e44), which retains the active signing subtree.
 The traversal and VRF benchmarks use
 [eth-xmss-vrf v0.4.1](https://github.com/ethereum/eth-xmss-vrf/tree/v0.4.1).
 No validator key, mnemonic or GPU is needed.
 
 | Mode | Default cache levels | What it measures |
 | --- | --- | --- |
-| `--tree xmss` | 10, 12, 13, 14, 16 | Cache read, signer load, first and subsequent signatures, first path, sequential lookups, next-subtree preparation and rollover |
+| `--tree xmss` | 10, 12, 13, 14, 16 | Cache read, signer load, first signature, same-subtree signature, signature across a subtree boundary, first path, sequential lookups, next-subtree preparation and rollover |
 | `--tree vrf` | 13, 14, 15, 16, 17, 18 | First proof, boundary checks, reuse within a subtree and a jump to a different subtree |
 | `--tree both` (default) | Both sets | All timings plus combined fleet estimates |
 
 ## Run with Docker
 
-Build the 0.5.0 image from this checkout. Use the native architecture for timings.
+Run the published image to measure the XMSS signer at levels 10 through 14. Docker selects the native arm64 or amd64 image.
 
 ```sh
-docker build -t xmss-cache-bench:0.5.0 .
-docker run --rm xmss-cache-bench:0.5.0 --levels 10,11,12,13,14 --html - > report.html
+docker run --rm ethdreamer/xmss-cache-bench:0.6.0 \
+  --tree xmss --levels 10,11,12,13,14 --trials 7 --html - > report.html
 ```
 
 The tables appear in the terminal. Open `report.html` to explore the
@@ -31,8 +31,8 @@ The `--html -` option sends HTML to stdout and tables to stderr. Leave off
 can affect timings.
 
 ```sh
-docker run --rm xmss-cache-bench:0.5.0 --tree vrf --trials 1
-docker run --rm xmss-cache-bench:0.5.0 --tree both --json > results.json
+docker run --rm ethdreamer/xmss-cache-bench:0.6.0 --tree vrf --trials 1
+docker run --rm ethdreamer/xmss-cache-bench:0.6.0 --tree both --json > results.json
 ```
 
 The image includes the public fixtures. The container runs as a non-root
@@ -105,11 +105,12 @@ trials per level with the original release build.
 ### XMSS signing
 
 Each level from 10 through 20 has a CPU signer compiled from the same
-[upstream revision](https://github.com/ethereum/eth-xmss-vrf/tree/3019616e8632016698a33dfd8f62f0008fdd05b5).
+[upstream revision](https://github.com/ethereum/eth-xmss-vrf/tree/3c8f5d4070933b8ed6027b715d50b6ce11b03e44).
 L13 calls the stock signer directly. The other variants change the single
 internal `CACHED_LEVEL` constant. The upstream loader checks the node count
 for that level, constructs the upper tree and checks the trusted public root.
-The upstream signing method builds its authentication path at the same level.
+The first signature builds and retains the active subtree. A signature in a
+different subtree evicts it and builds the requested one.
 
 For each level, setup writes one full-range ERC-format cache to a temporary
 file. Each trial opens it afresh, reads the bytes and adapts the header,
@@ -120,12 +121,20 @@ Verification against the fixture public key and hashing the signature for
 comparison happen after the timer stops. JSON includes the raw phases and
 signature SHA-256 for every measured trial. One warm-up is discarded.
 
-For steady-state signing, the benchmark loads one key per cache level and keeps
-it across trials. It signs the preceding leaf before timing the call at the
-same target leaf and message used by the fresh-key trial. Both signatures are
-verified outside the timer. The report shows the median subsequent signature
-latency. JSON includes each target leaf, its predecessor, the signature hash
-and the elapsed time in `steady_signing_trials`.
+The benchmark also measures two calls on a retained key at each cache level.
+
+- **Same-subtree signature.** Sign the preceding leaf, then time signing the
+  target inside the same subtree. The target and message match the fresh-key
+  trial. JSON records the samples in `steady_signing_trials`.
+- **First signature across a subtree boundary.** Sign the last leaf of one
+  subtree, then time signing the first leaf of the next subtree. That call
+  evicts the old subtree and builds its replacement. A separate freshly
+  loaded key signs the same boundary leaf and message for comparison. All
+  levels use the same nonzero boundary leaves, chosen at multiples of 2²⁰.
+  JSON records both times in `boundary_signing_trials`.
+
+Each signature is verified outside the timed call. Each retained-key result
+must match the fresh-key signature for its target leaf.
 
 The file is in the OS page cache. Keystore decryption, process startup,
 validator duties and durable signing-state updates are outside these timings.

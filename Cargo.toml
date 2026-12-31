@@ -1,6 +1,6 @@
 [package]
 name = "xmss-cache-bench"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.89"
 publish = false
@@ -11,7 +11,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 # bench.py prepares the checksum-pinned upstream crate with a narrow adapter.
 eth-xmss-vrf = { path = ".deps/eth-xmss-vrf-0.4.1", version = "=0.4.1", default-features = false, features = ["std"] }
-# Actual CPU signer at ethereum/eth-xmss-vrf#102, prepared by bench.py.
+# CPU signer with active subtree caching, pinned to eth-xmss-vrf 0.6.1 by bench.py.
 upstream-signer = { package = "eth-xmss-vrf", path = ".deps/upstream-signer", default-features = false, features = ["std"] }
 tempfile = "3"
 hex = "0.4"

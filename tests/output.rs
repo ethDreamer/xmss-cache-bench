@@ -23,7 +23,8 @@ fn streaming_html_keeps_tables_on_stderr() {
     assert!(stderr.contains("XMSS L12") && stderr.contains("VRF L16"));
     let html = String::from_utf8(output.stdout).unwrap();
     assert!(html.contains("Cache file to first signature"));
-    assert!(html.contains("Subsequent signature on loaded key"));
+    assert!(html.contains("Same-subtree signature on loaded key"));
+    assert!(html.contains("First signature across subtree boundary"));
     assert!(html.contains("Incremental preparation/path"));
     assert!(html.contains("First verified proof ready"));
     assert!(html.contains("vrfLevels"));
@@ -86,6 +87,15 @@ fn json_reports_separate_measured_trials_and_prefetch_ram() {
     let expected_median =
         (steady[0]["sign_ms"].as_f64().unwrap() + steady[1]["sign_ms"].as_f64().unwrap()) / 2.;
     assert!((summary["median_steady_sign_ms"].as_f64().unwrap() - expected_median).abs() < 1e-6);
+    let boundaries = summary["boundary_signing_trials"].as_array().unwrap();
+    assert_eq!(boundaries.len(), 2);
+    let expected_boundary_median = (boundaries[0]["sign_ms"].as_f64().unwrap()
+        + boundaries[1]["sign_ms"].as_f64().unwrap())
+        / 2.;
+    assert!(
+        (summary["median_boundary_sign_ms"].as_f64().unwrap() - expected_boundary_median).abs()
+            < 1e-6
+    );
     let expected = summary["median_lower_ms"].as_f64().unwrap() * 1e6 / 1024.;
     assert!((summary["amortized_lower_ns_per_path"].as_f64().unwrap() - expected).abs() < 1e-6);
 }
@@ -104,8 +114,13 @@ fn upstream_signers_verify_identical_signatures_at_adjacent_cache_levels() {
         String::from_utf8_lossy(&output.stderr)
     );
     let data: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        data["xmss_signer_revision"],
+        "3c8f5d4070933b8ed6027b715d50b6ce11b03e44"
+    );
     let levels = data["results"].as_array().unwrap();
     assert_eq!(levels.len(), 3);
+    let reference_boundary = &levels[0]["boundary_signing_trials"][0];
     for summary in levels {
         let trials = summary["signing_trials"].as_array().unwrap();
         assert_eq!(trials.len(), 1);
@@ -126,6 +141,28 @@ fn upstream_signers_verify_identical_signatures_at_adjacent_cache_levels() {
         let steady = summary["steady_signing_trials"].as_array().unwrap();
         assert_eq!(steady.len(), 1);
         assert_eq!(steady[0]["signature_sha256"], t["signature_sha256"]);
+        let level = summary["level"].as_u64().unwrap();
+        let same_start = steady[0]["previous_leaf"].as_u64().unwrap();
+        let same_end = steady[0]["leaf"].as_u64().unwrap();
+        assert_eq!(same_start + 1, same_end);
+        assert_eq!(same_start >> level, same_end >> level);
+        let boundary = summary["boundary_signing_trials"].as_array().unwrap();
+        assert_eq!(boundary.len(), 1);
+        let cross = &boundary[0];
+        let last = cross["previous_leaf"].as_u64().unwrap();
+        let first = cross["leaf"].as_u64().unwrap();
+        assert_eq!(last + 1, first);
+        assert_eq!(first % (1 << level), 0);
+        assert_eq!((last >> level) + 1, first >> level);
+        assert!(cross["fresh_sign_ms"].as_f64().unwrap() > 0.);
+        assert!(cross["sign_ms"].as_f64().unwrap() > 0.);
+        assert_eq!(cross["leaf"], reference_boundary["leaf"]);
+        assert_eq!(
+            cross["signature_sha256"],
+            reference_boundary["signature_sha256"]
+        );
+        assert_eq!(cross["signature_sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(summary["median_boundary_sign_ms"], cross["sign_ms"]);
         assert_eq!(summary["median_steady_sign_ms"], steady[0]["sign_ms"]);
         assert_eq!(summary["median_first_sign_ms"], t["first_sign_ms"]);
         assert_eq!(summary["median_read_load_sign_ms"], t["total_ms"]);

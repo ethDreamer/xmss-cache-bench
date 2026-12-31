@@ -152,6 +152,8 @@ struct Summary {
     signing_trials: Vec<tree::SigningTrial>,
     median_steady_sign_ms: f64,
     steady_signing_trials: Vec<tree::SteadySigningTrial>,
+    median_boundary_sign_ms: f64,
+    boundary_signing_trials: Vec<tree::BoundarySigningTrial>,
 }
 
 fn median(values: impl Iterator<Item = f64>) -> f64 {
@@ -199,6 +201,8 @@ impl Summary {
             signing_trials: signing.fresh,
             median_steady_sign_ms: median(signing.steady.iter().map(|t| t.sign_ms)),
             steady_signing_trials: signing.steady,
+            median_boundary_sign_ms: median(signing.boundary.iter().map(|t| t.sign_ms)),
+            boundary_signing_trials: signing.boundary,
         }
     }
 }

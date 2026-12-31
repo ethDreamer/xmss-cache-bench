@@ -18,9 +18,9 @@ CRATE_HASH = "84273657ed3450cc4fd7286b1f4e3e10e47a1948187eb15a8ce628e1a5ae40d5"
 FIXTURE_URL = ("https://github.com/ethDreamer/xmss-cache-bench/releases/download/"
                "fixture-v1/erc8517-case2-l10.treecache")
 FIXTURE_HASH = "ea7fa499a8e279276da148dd9486099ce2728c40b8755a2a686bfac88e0fbdea"
-SIGNER_REV = "3019616e8632016698a33dfd8f62f0008fdd05b5"
+SIGNER_REV = "3c8f5d4070933b8ed6027b715d50b6ce11b03e44"
 SIGNER_URL = f"https://api.github.com/repos/ethereum/eth-xmss-vrf/tarball/{SIGNER_REV}"
-SIGNER_HASH = "cc8eeaf6b9e90a3209a5b57ac8f886aa2c27c2deee907f3e7b82fb932b602fe2"
+SIGNER_HASH = "3ecbdce48f0a8e26b6cb824b650e42fe6a6b3e05d0bd98aa8b26c0db9b95538b"
 VRF_FIXTURE = DEPS / "erc8517-case0-l13.vrfcache"
 VRF_HASH = "753280be82655a7a5bfc44e9bbd7ef94a3e69c787e1f658738d5360b3aedc88b"
 
